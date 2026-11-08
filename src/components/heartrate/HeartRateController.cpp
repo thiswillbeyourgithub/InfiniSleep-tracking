@@ -1,6 +1,8 @@
 #include "components/heartrate/HeartRateController.h"
 #include <heartratetask/HeartRateTask.h>
 #include <systemtask/SystemTask.h>
+#include <algorithm>
+#include <cstdlib>
 
 using namespace Pinetime::Controllers;
 
@@ -24,9 +26,32 @@ void HeartRateController::Update(HeartRateController::States newState, uint8_t h
     }
   }
   // After the fields above are written, since IsConverged() reads them.
-  if (newState == States::Running && IsConverged()) {
-    latestSettledReading = heartRate;
+  if (newState == States::Running && IsConverged() && epochReadingCount < epochReadingCapacity) {
+    epochReadings[epochReadingCount++] = heartRate;
   }
+}
+
+uint8_t HeartRateController::EpochReading() const {
+  if (epochReadingCount < epochMinReadings) {
+    return 0;
+  }
+  // A copy, since nth_element reorders, and an epoch asks more than once.
+  std::array<uint8_t, epochReadingCapacity> sorted = epochReadings;
+  const auto end = sorted.begin() + epochReadingCount;
+  const auto middle = sorted.begin() + epochReadingCount / 2;
+  std::nth_element(sorted.begin(), middle, end);
+  const int median = *middle;
+
+  int agreeing = 0;
+  for (auto it = sorted.begin(); it != end; ++it) {
+    if (std::abs(static_cast<int>(*it) - median) <= epochAgreeBpm) {
+      agreeing++;
+    }
+  }
+  if (agreeing * 100 < epochAgreePercent * static_cast<int>(epochReadingCount)) {
+    return 0;
+  }
+  return static_cast<uint8_t>(median);
 }
 
 void HeartRateController::Start() {

@@ -196,8 +196,14 @@ namespace Pinetime {
       /// The settle timer fired: either a measurement's window closed, which is recorded or retried,
       /// or the wait before a retry ran out, which starts the next attempt.
       void OnHeartRateSettleTimer();
-      /// Whether the window that just closed, having produced no settled reading, is worth another
-      /// attempt a minute later.
+      /// Whether the epoch in flight is measuring a heart rate of its own and its readings have not
+      /// agreed on one yet, the common ground of the two below.
+      bool EpochStillWantsHeartRate() const;
+      /// Whether the measurement in flight, its readings not agreeing yet, may run another
+      /// heartRateExtendStep before it is judged.
+      bool ShouldExtendEpochMeasurement() const;
+      /// Whether the measurement that just ended, its readings never having agreed, is worth
+      /// another attempt a minute later.
       bool ShouldRetryEpochHeartRate() const;
       /// Hands the sensor back after an epoch's measurement, if this class had taken it.
       void ReleaseEpochSensor();
@@ -279,6 +285,8 @@ namespace Pinetime {
       /// time for it.
       TickType_t activityEpochBegan = 0;
       TickType_t activityEpochPeriod = 0;
+      /// When the current attempt turned the sensor on, so it stops at heartRateMaxMeasurePeriod.
+      TickType_t activityEpochAttemptBegan = 0;
       /// How many times the epoch in flight has gone back for a heart rate, and whether it is
       /// waiting out the pause before the next attempt rather than measuring.
       uint8_t activityEpochRetries = 0;
@@ -298,10 +306,15 @@ namespace Pinetime {
 
       bool stepCounterMustBeReset = false;
       static constexpr TickType_t batteryMeasurementPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
-      /// How long the photoplethysmograph is given to produce a reading before the epoch is
-      /// recorded with whatever it has. Long enough that a still wrist usually converges,
-      /// short enough that at a fifteen minute epoch the sensor is on about 3% of the night.
+      /// How long the photoplethysmograph is given before its readings are first judged. A still
+      /// wrist settles about seven seconds in, which leaves some forty readings to agree, so most
+      /// epochs end here and at a fifteen minute epoch the sensor is on about 3% of the night.
       static constexpr TickType_t heartRateSettlePeriod = pdMS_TO_TICKS(30 * 1000);
+      /// Readings that do not agree at the end of the settle period are given more time in steps
+      /// of this, up to heartRateMaxMeasurePeriod in all, before the attempt counts as failed. At
+      /// worst 7% of a fifteen minute epoch, and only for the measurements that needed it.
+      static constexpr TickType_t heartRateExtendStep = pdMS_TO_TICKS(10 * 1000);
+      static constexpr TickType_t heartRateMaxMeasurePeriod = pdMS_TO_TICKS(60 * 1000);
       /// How long the sensor rests before an epoch that got no settled reading tries again.
       static constexpr TickType_t heartRateRetryWait = pdMS_TO_TICKS(60 * 1000);
       /// At most this many retries per epoch, whatever the period leaves room for. A watch left

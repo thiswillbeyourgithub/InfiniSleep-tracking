@@ -695,7 +695,8 @@ void SystemTask::BeginActivityEpoch(Controllers::ActivityKind kind, bool wantsHe
   activityEpochPeriod = pdMS_TO_TICKS(60 * 1000) * periodMinutes;
   activityEpochRetries = 0;
   activityEpochWaitingToRetry = false;
-  heartRateController.ClearLatestSettledReading();
+  // Here as well as for each attempt, since an epoch recorded straight away below never makes one.
+  heartRateController.ClearEpochReadings();
 
   // While the watch is awake the heart rate task belongs to whatever the user is doing with
   // it, so it is read but never driven. While the watch is asleep the task has been stopped
@@ -736,6 +737,10 @@ void SystemTask::StartEpochMeasurement() {
     // than keeping whatever the last one left there. The task ignores a second start anyway.
     heartRateController.Start();
   }
+  // Each attempt is judged on its own readings: a minute and a half of rest separates it from the
+  // last one, long enough for the heart rate to have moved.
+  heartRateController.ClearEpochReadings();
+  activityEpochAttemptBegan = xTaskGetTickCount();
   // Changed rather than just started, since the same timer also times the wait between two
   // attempts, which is longer. Changing the period of a dormant timer starts it.
   xTimerChangePeriod(heartRateSettleTimer, heartRateSettlePeriod, 0);
@@ -762,6 +767,15 @@ void SystemTask::OnHeartRateSettleTimer() {
     return;
   }
 
+  if (ShouldExtendEpochMeasurement()) {
+    // Readings that have not agreed yet often do a little later: the first seconds of a
+    // measurement carry the sensor settling against the skin, and a wrist that moved once early
+    // on is outvoted by a still one given time. Cheaper than a retry, which pays the settling
+    // again.
+    xTimerChangePeriod(heartRateSettleTimer, heartRateExtendStep, 0);
+    return;
+  }
+
   if (ShouldRetryEpochHeartRate()) {
     // The sensor goes off for the wait: a wrist that gave nothing for 30 seconds is usually moving
     // or loose, and a minute later it has often settled, whereas keeping the sensor on through the
@@ -776,11 +790,23 @@ void SystemTask::OnHeartRateSettleTimer() {
   RecordActivityEpoch();
 }
 
-bool SystemTask::ShouldRetryEpochHeartRate() const {
-  if (!activityEpochWantsHeartRate || !activityEpochOwnsHeartRate || !IsScreenAsleep() || batteryController.IsPowerPresent()) {
+bool SystemTask::EpochStillWantsHeartRate() const {
+  return activityEpochWantsHeartRate && activityEpochOwnsHeartRate && IsScreenAsleep() && !batteryController.IsPowerPresent() &&
+         heartRateController.EpochReading() == 0;
+}
+
+bool SystemTask::ShouldExtendEpochMeasurement() const {
+  if (!EpochStillWantsHeartRate()) {
     return false;
   }
-  if (heartRateController.LatestSettledReading() > 0) {
+  const TickType_t now = xTaskGetTickCount();
+  // Stops in time for the next epoch for the same reason a retry does, see below.
+  return now - activityEpochAttemptBegan + heartRateExtendStep <= heartRateMaxMeasurePeriod &&
+         now - activityEpochBegan + heartRateExtendStep < activityEpochPeriod;
+}
+
+bool SystemTask::ShouldRetryEpochHeartRate() const {
+  if (!EpochStillWantsHeartRate()) {
     return false;
   }
   if (activityEpochRetries >= maxHeartRateRetries) {
@@ -955,15 +981,18 @@ void SystemTask::RecordActivityEpoch() {
   }
 
   if (activityEpochWantsHeartRate) {
-    // The latest good reading since the epoch began rather than the value at this instant, which
+    // What the readings of this attempt agreed on rather than the value at this instant, which
     // is 0 whenever the last window happened to be a bad one, even seconds after a good one.
-    // Cleared when the epoch began, so it cannot be a reading from hours earlier either.
-    uint8_t heartRate = heartRateController.LatestSettledReading();
-    // An epoch recorded straight away, with the screen on, has had no time to see an update. What
-    // the heart rate app is measuring then is the reading, provided it is a settled one: the
-    // controller holds its last value indefinitely, so the state matters as much as the value.
-    if (heartRate == 0 && heartRateController.State() == Controllers::HeartRateController::States::Running &&
-        heartRateController.IsConverged()) {
+    // Cleared when the attempt began, so it cannot be a reading from hours earlier either.
+    uint8_t heartRate = heartRateController.EpochReading();
+    // An epoch recorded without driving the sensor, with the screen on, has had no time to see an
+    // update. What the heart rate app is measuring then is the reading, provided it is a settled
+    // one: the controller holds its last value indefinitely, so the state matters as much as the
+    // value. Never for a measurement of the epoch's own, whose readings just failed to agree: the
+    // snapshot is one of them, and taking it would log exactly what the agreement was there to keep
+    // out.
+    if (heartRate == 0 && !activityEpochOwnsHeartRate &&
+        heartRateController.State() == Controllers::HeartRateController::States::Running && heartRateController.IsConverged()) {
       heartRate = heartRateController.HeartRate();
     }
     if (heartRate > 0) {

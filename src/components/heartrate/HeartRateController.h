@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <components/ble/HeartRateService.h>
 
@@ -43,7 +44,7 @@ namespace Pinetime {
       }
 
       /// Whether the reading is settled enough to stand on its own, rather than being shown as a
-      /// range and kept out of the activity log, which LatestSettledReading() and
+      /// range and kept out of the activity log, which EpochReading() and
       /// SystemTask::RecordManualHeartRate see to.
       ///
       /// The bound sits just under what half a window can resolve (Ppg::earlyDataLength, 10 bpm at
@@ -55,29 +56,43 @@ namespace Pinetime {
         return heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty;
       }
 
-      /// The most recent settled reading, in the sense of IsConverged(), published as Running since
-      /// ClearLatestSettledReading(), or 0 when there has been none.
+      /// The heart rate a scheduled measurement settled on since ClearEpochReadings(), or 0 when
+      /// its readings do not agree well enough to call it one.
       ///
       /// HeartRate() alone is a snapshot, and a poor one to sample at a fixed instant: after a good
       /// window, one bad window makes the task publish Running with 0 until the next good one lands
-      /// a few seconds later. An activity epoch read at the end of its settle window used to lose its
-      /// whole reading whenever that instant fell inside such a gap, although the sensor had given a
-      /// perfectly good value seconds before. Kept here rather than in the epoch code because only
-      /// the controller sees every update the task publishes.
+      /// a few seconds later. The first settled reading is not much better: an arm swing or a
+      /// footstep is as clean and periodic as a pulse, and a few seconds of one settle just as well.
+      /// So every settled reading is kept and the epoch takes their median, provided at least
+      /// epochMinReadings of them came in and epochAgreePercent of them lie within epochAgreeBpm of
+      /// it. Readings that disagree by more than that are either a heart rate still moving, after
+      /// exercise, or something other than a heart rate; neither is a resting value worth logging,
+      /// and the epoch measures longer or tries again instead.
       ///
       /// Settled only, because this is what goes into the activity log: the coarse estimate off
-      /// half a window is a range of about 20 bpm, and stored as a number it would pass for a
-      /// measurement it is not.
-      uint8_t LatestSettledReading() const {
-        return latestSettledReading;
+      /// half a window is a range of about 20 bpm. Kept here rather than in the epoch code because
+      /// only the controller sees every update the task publishes.
+      uint8_t EpochReading() const;
+
+      /// Forgets the readings collected so far, so EpochReading() describes only what comes after
+      /// this call. Called at the start of every attempt of an activity epoch, so a reading from an
+      /// earlier measurement is never taken for this one's.
+      void ClearEpochReadings() {
+        epochReadingCount = 0;
       }
 
-      /// Forgets the latest settled reading, so LatestSettledReading() describes only what comes
-      /// after this call. Called at the start of every activity epoch, so a reading from an earlier
-      /// measurement is never taken for this one's.
-      void ClearLatestSettledReading() {
-        latestSettledReading = 0;
-      }
+      /// A settled reading arrives every half second (Ppg::overlapWindow samples at Ppg::deltaTms),
+      /// so this holds the longest measurement an epoch runs, SystemTask::heartRateMaxMeasurePeriod,
+      /// with room to spare. Readings past it are dropped, which leaves the median of the first
+      /// minute, still a fair answer.
+      static constexpr uint8_t epochReadingCapacity = 128;
+      /// Ten seconds of settled readings at least, so a reading that settled at the last moment
+      /// cannot pass on a handful of samples that never had the chance to disagree.
+      static constexpr uint8_t epochMinReadings = 20;
+      /// About half a frequency bin of a full window (Ppg::ResolutionBpm(dataLength) is 5): readings
+      /// of one steady heart rate fall in it, a heart rate an octave off or a step cadence does not.
+      static constexpr uint8_t epochAgreeBpm = 5;
+      static constexpr uint8_t epochAgreePercent = 70;
 
       void SetService(Pinetime::Controllers::HeartRateService* service);
 
@@ -101,7 +116,8 @@ namespace Pinetime {
       States state = States::Stopped;
       uint8_t heartRate = 0;
       uint8_t uncertainty = 0;
-      uint8_t latestSettledReading = 0;
+      std::array<uint8_t, epochReadingCapacity> epochReadings {};
+      uint8_t epochReadingCount = 0;
       bool bleNotificationsEnabled = true;
       Pinetime::Controllers::HeartRateService* service = nullptr;
     };
