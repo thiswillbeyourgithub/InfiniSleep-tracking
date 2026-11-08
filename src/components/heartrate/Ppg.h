@@ -29,6 +29,16 @@ namespace Pinetime {
       }
 
       void Reset(bool resetDaqBuffer);
+
+      /// Whether windows whose baseline moves too much against the pulse are thrown away rather than
+      /// read, see HasMotionArtifact(). Meant for measurements nobody is watching: a heart rate app
+      /// that goes blank whenever the arm moves is worse than one that briefly shows a poor number,
+      /// whereas a scheduled measurement has a minute to find a still stretch and logs nothing at all
+      /// rather than a wrong number.
+      void SetArtifactRejection(bool enabled) {
+        artifactRejection = enabled;
+      }
+
       static constexpr int deltaTms = 100;
       // Daq dataLength: Must be power of 2
       static constexpr uint16_t dataLength = 64;
@@ -80,6 +90,15 @@ namespace Pinetime {
       static constexpr float dcThreshold = 0.5f;
       // ALS detection factor
       static constexpr float alsFactor = 2.0f;
+      // Artifact rejection splits a window into this many segments, 1.6 s each: at least one beat
+      // in every one of them down to 38 bpm, so each segment's swing carries a whole pulse.
+      static constexpr uint16_t artifactSegments = 4;
+      // How far the segment means may stray from a straight line, peak to peak, as a multiple of
+      // the pulse's own peak to peak swing, before the window is taken for movement rather than a
+      // pulse. Not fitted to recorded data, there is none: chosen loose, so that breathing twice the
+      // size of the pulse (the robustness test) passes with room to spare, while the baseline
+      // excursions of an arm or a strap moving, which run to many times the pulse, do not.
+      static constexpr float artifactWanderFactor = 4.0f;
 
       // Half the frequency resolution of a window of `length` samples, in bpm, rounded up: the
       // closest a single window can pin a heart rate down.
@@ -115,7 +134,9 @@ namespace Pinetime {
       bool earlyEstimateTaken = false;
       // Windows in a row whose peak was an octave away from the reading
       uint8_t octaveJumps = 0;
+      bool artifactRejection = false;
 
+      bool HasMotionArtifact() const;
       int ProcessHeartRate(bool init);
       int EarlyHeartRate();
       void ComputeSpectrum(uint16_t length);

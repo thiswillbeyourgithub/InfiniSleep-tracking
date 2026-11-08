@@ -21,7 +21,7 @@ void HeartRateController::Update(HeartRateController::States newState, uint8_t h
   this->uncertainty = uncertainty;
   if (this->heartRate != heartRate) {
     this->heartRate = heartRate;
-    if (bleNotificationsEnabled) {
+    if (wearerWatching) {
       service->OnNewHeartRateValue(heartRate);
     }
   }

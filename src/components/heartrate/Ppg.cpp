@@ -314,7 +314,10 @@ int Ppg::EarlyHeartRate() {
 int Ppg::ProcessHeartRate(bool init) {
   ComputeSpectrum(dataLength);
   SpectrumAverage(vReal.data(), spectrum.data(), spectrum.size(), init);
-  peakLocation = PeakFrequency(maxPeakWidth);
+  // A rejected window counts as a bad one, so it restarts the spectral average and ages out of the
+  // heart rate average like any other, and is not published (see the end).
+  const bool artifact = artifactRejection && HasMotionArtifact();
+  peakLocation = artifact ? 0.0f : PeakFrequency(maxPeakWidth);
   // Reset spectral averaging if bad reading
   if (peakLocation == 0.0f) {
     resetSpectralAvg = true;
@@ -354,7 +357,72 @@ int Ppg::ProcessHeartRate(bool init) {
   if (rtn > 0) {
     uncertainty = std::max(ResolutionBpm(dataLength), static_cast<uint8_t>((hrSpread * 60.0f / 2.0f) + 0.999f));
   }
+  // The average of the windows before a rejected one is still a number, but publishing it would
+  // hand whoever collects readings the same value again as if this window had confirmed it. Nothing
+  // new, which is what 0 tells the task.
+  if (artifact && rtn > 0) {
+    return 0;
+  }
   return rtn;
+}
+
+// Whether the window looks like movement rather than a pulse, judged on the raw samples.
+//
+// At rest the baseline under the pulse is a straight line over a window, or close to one: the LED
+// level drifts slowly, and breathing bends it gently. When the arm or the strap moves, blood shifts
+// and the sensor's pressure on the skin changes, and the baseline lurches by many times the pulse.
+// So the window is cut into segments, a line is fitted through their means, and the window is
+// rejected when the means stray from that line by more than artifactWanderFactor times the swing of
+// the steadiest segment, which stands for the pulse since movement only ever adds to a swing.
+//
+// This catches movement that shows in the baseline, not all of it: a steady walk with a snug strap
+// can put a clean, periodic footstep into the signal without moving the baseline, and nothing in
+// the signal alone tells that from a pulse. EpochReading()'s agreement over a minute is what stands
+// against that.
+bool Ppg::HasMotionArtifact() const {
+  constexpr int segmentLength = dataLength / artifactSegments;
+  std::array<float, artifactSegments> means {};
+  float pulse = 0.0f;
+  for (int segment = 0; segment < artifactSegments; segment++) {
+    uint16_t low = UINT16_MAX;
+    uint16_t high = 0;
+    float sum = 0.0f;
+    for (int idx = segment * segmentLength; idx < (segment + 1) * segmentLength; idx++) {
+      low = std::min(low, dataHRS[idx]);
+      high = std::max(high, dataHRS[idx]);
+      sum += static_cast<float>(dataHRS[idx]);
+    }
+    means[segment] = sum / static_cast<float>(segmentLength);
+    const float swing = static_cast<float>(high - low);
+    if (segment == 0 || swing < pulse) {
+      pulse = swing;
+    }
+  }
+
+  // Least squares line through the means, at positions centred on 0 so the intercept is their mean.
+  float mean = 0.0f;
+  for (float value : means) {
+    mean += value;
+  }
+  mean /= static_cast<float>(artifactSegments);
+  float slopeNumerator = 0.0f;
+  float slopeDenominator = 0.0f;
+  for (int segment = 0; segment < artifactSegments; segment++) {
+    const float position = static_cast<float>(segment) - static_cast<float>(artifactSegments - 1) / 2.0f;
+    slopeNumerator += position * (means[segment] - mean);
+    slopeDenominator += position * position;
+  }
+  const float slope = slopeNumerator / slopeDenominator;
+
+  float lowest = 0.0f;
+  float highest = 0.0f;
+  for (int segment = 0; segment < artifactSegments; segment++) {
+    const float position = static_cast<float>(segment) - static_cast<float>(artifactSegments - 1) / 2.0f;
+    const float residual = means[segment] - mean - slope * position;
+    lowest = std::min(lowest, residual);
+    highest = std::max(highest, residual);
+  }
+  return highest - lowest > artifactWanderFactor * pulse;
 }
 
 void Ppg::SpectrumAverage(const float* data, float* spectrum, int length, bool reset) {

@@ -96,9 +96,15 @@ namespace Pinetime {
 
       void SetService(Pinetime::Controllers::HeartRateService* service);
 
-      /// Whether a new reading is published on the BLE heart rate characteristic.
+      /// Whether the wearer can see what the sensor is measuring, which is whether the screen is on.
+      /// Two things follow from it.
       ///
-      /// The characteristic reports a measurement somebody asked to watch, which is why it
+      /// Artifact rejection (Ppg::SetArtifactRejection) is on while nobody watches, since then the
+      /// measurement is one the watch started for its own log, which would rather log nothing than
+      /// a window of arm movement. The heart rate task applies it to every window.
+      ///
+      /// And a new reading is published on the BLE heart rate characteristic only while somebody
+      /// watches. The characteristic reports a measurement somebody asked to watch, which is why it
       /// notifies every time the value changes. A measurement the watch started for its own
       /// activity log is not that: it converges through a handful of values over its settle
       /// window, and a subscriber that stores what it is notified ends up with a burst of
@@ -107,8 +113,12 @@ namespace Pinetime {
       /// timestamp and the kind the watch actually recorded.
       ///
       /// The reading is still kept either way, since the log reads it back from here.
-      void SetBleNotificationsEnabled(bool enabled) {
-        bleNotificationsEnabled = enabled;
+      void SetWearerWatching(bool watching) {
+        wearerWatching = watching;
+      }
+
+      bool IsWearerWatching() const {
+        return wearerWatching;
       }
 
     private:
@@ -118,7 +128,7 @@ namespace Pinetime {
       uint8_t uncertainty = 0;
       std::array<uint8_t, epochReadingCapacity> epochReadings {};
       uint8_t epochReadingCount = 0;
-      bool bleNotificationsEnabled = true;
+      bool wearerWatching = true;
       Pinetime::Controllers::HeartRateService* service = nullptr;
     };
   }

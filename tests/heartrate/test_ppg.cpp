@@ -95,16 +95,35 @@ namespace {
   // Fed the way HeartRateTask feeds the sensor: one sample every deltaTms, then whatever
   // HeartRate() has to say about it. The ambient light and reset handling is copied from
   // HeartRateTask::Work, so a reading here is a reading on the watch.
-  Run Measure(float bpm, float seconds, float amplitude = 200.0f, float noise = 10.0f, float drift = 0.0f, float harmonic = 0.25f, float swing = 0.0f, float swingFrom = 0.0f, float swingFor = 1e9f) {
+  //
+  // `swingHz` moves the swing off one a second, to a footstep cadence for instance, and `sway` adds
+  // the baseline lurching an arm or a strap moving puts under it over the same seconds, at two
+  // frequencies below the heart rate band so the bandpass filter, not the gate, would hide it.
+  // `rejectArtifacts` is what HeartRateTask sets while the screen is off.
+  Run Measure(float bpm,
+              float seconds,
+              float amplitude = 200.0f,
+              float noise = 10.0f,
+              float drift = 0.0f,
+              float harmonic = 0.25f,
+              float swing = 0.0f,
+              float swingFrom = 0.0f,
+              float swingFor = 1e9f,
+              float swingHz = 1.0f,
+              float sway = 0.0f,
+              bool rejectArtifacts = false) {
     Ppg ppg;
+    ppg.SetArtifactRejection(rejectArtifacts);
     Run run;
     uint32_t seed = 12345;
     const int samples = static_cast<int>(seconds * sampleRate);
     for (int idx = 0; idx < samples; idx++) {
       const float t = static_cast<float>(idx) / sampleRate;
+      const bool moving = t >= swingFrom && t < swingFrom + swingFor;
       float value = 20000.0f + amplitude * sinf(2.0f * pi * (bpm / 60.0f) * t) +
                     harmonic * amplitude * sinf(4.0f * pi * (bpm / 60.0f) * t + 0.7f) + drift * sinf(2.0f * pi * 0.25f * t) +
-                    (t >= swingFrom && t < swingFrom + swingFor ? swing * sinf(2.0f * pi * 1.0f * t + 0.3f) : 0.0f);
+                    (moving ? swing * sinf(2.0f * pi * swingHz * t + 0.3f) : 0.0f) +
+                    (moving ? sway * (sinf(2.0f * pi * 0.23f * t) + 0.7f * sinf(2.0f * pi * 0.37f * t + 1.3f)) : 0.0f);
       if (noise > 0.0f) {
         seed = seed * 1103515245u + 12345u;
         value += noise * ((static_cast<float>((seed >> 16) & 0x7fff) / 16383.5f) - 1.0f);
@@ -230,6 +249,53 @@ int main() {
            run.WorstError(120.0f));
     CHECK(run.Any());
     CHECK(run.WorstError(120.0f) <= 3);
+  }
+
+  // Artifact rejection must cost a still wrist nothing: whatever the pulse strength, the noise or
+  // the breathing, a measurement nobody watches reads what a watched one does.
+  printf("artifact rejection leaves a still wrist alone\n");
+  for (float amplitude : {20.0f, 200.0f, 2000.0f}) {
+    for (float drift : {0.0f, 400.0f}) {
+      for (float bpm : {50.0f, 72.0f, 120.0f}) {
+        const Run watched = Measure(bpm, 30.0f, amplitude, 10.0f, drift);
+        const Run unwatched = Measure(bpm, 30.0f, amplitude, 10.0f, drift, 0.25f, 0.0f, 0.0f, 1e9f, 1.0f, 0.0f, true);
+        printf("  %5.0f counts drift %3.0f %4.0f bpm: %2zu readings watched, %2zu unwatched, at 30 s = %3d bpm\n",
+               amplitude,
+               drift,
+               bpm,
+               watched.readings.size(),
+               unwatched.readings.size(),
+               unwatched.Last());
+        CHECK(unwatched.readings.size() == watched.readings.size());
+        CHECK(unwatched.WorstError(bpm) <= 3);
+      }
+    }
+  }
+
+  // A walk the way the sensor can see it: footsteps at 1.8 Hz over a baseline the moving arm drags
+  // about by many times the pulse. Unwatched, windows under the movement are thrown away, and what
+  // is published is never worse than what a watched measurement publishes.
+  //
+  // What this does not show, because synthetic data cannot: that the windows thrown away would have
+  // been wrong. With a baseline lurching this much the spectrum already rejects the footsteps or
+  // reads through them, so here the gate only costs windows. Whether a real arm produces windows
+  // the spectrum gets wrong and the gate catches is for a wrist to tell. And footsteps over a
+  // baseline that moves no more than they swing pass the gate as a pulse would: comparing the
+  // baseline to the swing is what keeps breathing from being taken for movement.
+  printf("a walk in the middle of an unwatched measurement\n");
+  for (float sway : {4000.0f, 8000.0f}) {
+    const Run watched = Measure(65.0f, 50.0f, 200.0f, 10.0f, 0.0f, 0.25f, 300.0f, 15.0f, 20.0f, 1.8f, sway);
+    const Run unwatched = Measure(65.0f, 50.0f, 200.0f, 10.0f, 0.0f, 0.25f, 300.0f, 15.0f, 20.0f, 1.8f, sway, true);
+    printf("  sway %4.0f: watched %2zu readings, worst error %2d; unwatched %2zu readings, worst error %2d, at 50 s = %3d bpm\n",
+           sway,
+           watched.readings.size(),
+           watched.WorstError(65.0f),
+           unwatched.readings.size(),
+           unwatched.WorstError(65.0f),
+           unwatched.Last());
+    CHECK(unwatched.readings.size() < watched.readings.size());
+    CHECK(unwatched.WorstError(65.0f) <= watched.WorstError(65.0f));
+    CHECK(std::abs(unwatched.Last() - 65) <= 3);
   }
 
   // Nothing on the wrist means no reading, however loud the noise. A watch that invents a number

@@ -72,6 +72,9 @@ void HeartRateTask::Work() {
     if (measurementStarted) {
       auto sensorData = heartRateSensor.ReadHrsAls();
       int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
+      // Every window rather than at the start of a measurement, since the screen can come on or go
+      // off halfway through one, and the window should be judged by who is watching when it closes.
+      ppg.SetArtifactRejection(!controller.IsWearerWatching());
       int bpm = ppg.HeartRate();
 
       // If ambient light detected or a reset requested (bpm < 0)

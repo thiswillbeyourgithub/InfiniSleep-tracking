@@ -555,7 +555,7 @@ void SystemTask::GoToRunning() {
 
   // The screen is on, so any measurement from here is one the wearer started and can see. Those
   // are the readings the heart rate characteristic exists to publish, so it is turned back on.
-  heartRateController.SetBleNotificationsEnabled(true);
+  heartRateController.SetWearerWatching(true);
 
   if (bleController.IsRadioEnabled() && !bleController.IsConnected()) {
     nimbleController.RestartFastAdv();
@@ -585,7 +585,9 @@ void SystemTask::GoToSleep() {
   // rather than as sleep, in the middle of a night it is charting. They go into the log instead,
   // which is where a timestamp and a kind can be attached to them. Cleared here rather than
   // around each epoch so that the reading the sensor produces on its way down is covered too.
-  heartRateController.SetBleNotificationsEnabled(false);
+  // For the same reason, a log that would rather have nothing than a wrong number, windows that
+  // look like movement are thrown away from here on.
+  heartRateController.SetWearerWatching(false);
 
   // The settings screen can only have been used with the screen on, so this is the first moment
   // a change to the interval can matter, and the last one before the polling actually happens.
