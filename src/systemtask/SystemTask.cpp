@@ -926,7 +926,7 @@ void SystemTask::RecordSessionBoundary() {
   // read, because a boundary marks an instant rather than an epoch, and a heart rate or a motion
   // count attached to it would describe a stretch of time nothing was tracking.
   record.kind = Controllers::ActivityKind::Awake;
-  activityLogController.Add(record);
+  activityLogController.AddFiltered(record);
 
   // The accumulator is emptied so whatever movement it carried from before the session does not
   // land on the first epoch of it, which would report the walk to bed as the first five minutes
@@ -961,7 +961,7 @@ void SystemTask::RecordManualHeartRate() {
   // Add() drops a record that is not newer by the minute, so a manual reading can cost the session
   // the epoch closing in that same minute. Fair trade: the manual record carries a real heart rate
   // for that minute, which is more than the epoch it displaces would have had.
-  activityLogController.Add(record);
+  activityLogController.AddFiltered(record);
 }
 
 void SystemTask::RecordActivityEpoch() {
@@ -1019,7 +1019,7 @@ void SystemTask::RecordActivityEpoch() {
   const bool measuredSomething = record.heartRate != Pinetime::Controllers::ActivityRecord::heartRateNotMeasured ||
                                  record.motion != Pinetime::Controllers::ActivityRecord::motionNotMeasured;
   if (activityEpochKind != Controllers::ActivityKind::Unknown || measuredSomething) {
-    activityLogController.Add(record);
+    activityLogController.AddFiltered(record);
   }
 
   ReleaseEpochSensor();

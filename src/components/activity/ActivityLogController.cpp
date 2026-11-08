@@ -101,7 +101,27 @@ void ActivityLogController::Add(const ActivityRecord& record) {
   Unlock();
 }
 
+void ActivityLogController::AddFiltered(const ActivityRecord& record) {
+  // Resolved outside the lock: the filter is a few milliseconds of arithmetic, and the BLE task
+  // reading the log has no reason to wait for it.
+  if (holding) {
+    held.heartRate = heartRateFilter.Resolve(held.heartRate, held.timestamp, record.heartRate, record.timestamp);
+    holding = false;
+    Add(held);
+  }
+  if (record.heartRate == ActivityRecord::heartRateNotMeasured) {
+    Add(record);
+    return;
+  }
+  held = record;
+  holding = true;
+}
+
 void ActivityLogController::DropSince(uint32_t sinceTimestamp) {
+  if (holding && held.timestamp >= sinceTimestamp) {
+    holding = false;
+  }
+
   Lock();
 
   uint16_t dropped = 0;
@@ -117,6 +137,10 @@ void ActivityLogController::DropSince(uint32_t sinceTimestamp) {
 }
 
 void ActivityLogController::Remark(uint32_t sinceTimestamp, ActivityKind from, ActivityKind to) {
+  if (holding && held.timestamp >= sinceTimestamp && held.kind == from) {
+    held.kind = to;
+  }
+
   Lock();
 
   // Walked from the newest end and stopped at the first record that is too old, as DropSince does,

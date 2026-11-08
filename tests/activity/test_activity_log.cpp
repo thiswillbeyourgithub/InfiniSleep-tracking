@@ -567,6 +567,69 @@ int main() {
     CHECK(log.RecordCount() == 0);
   }
 
+  {
+    printf("a held heart rate is decided by the next record, then stored in order\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 300, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 600, 104, noMotion));  // the doubled one
+    // Each is held until the next arrives, so the newest is not readable yet.
+    CHECK(log.RecordCount() == 2);
+    log.AddFiltered(Rec(t0 + 900, 53, noMotion));  // says it was the harmonic
+
+    auto all = ReadAll(log);
+    CHECK(all.size() == 3);
+    CHECK(all.size() == 3 && all[2].timestamp == t0 + 600 && all[2].heartRate == 52);
+
+    // A record without a heart rate settles the held one on the past alone, and goes in after it.
+    log.AddFiltered(Rec(t0 + 1200, ActivityRecord::heartRateNotMeasured, noMotion, ActivityKind::Awake));
+    all = ReadAll(log);
+    CHECK(all.size() == 5);
+    CHECK(all.size() == 5 && all[3].timestamp == t0 + 900 && all[3].heartRate == 53);
+    CHECK(all.size() == 5 && all[4].timestamp == t0 + 1200 && all[4].kind == ActivityKind::Awake);
+  }
+
+  {
+    printf("a rise the next record confirms is stored as measured\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 300, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 600, 104, noMotion));
+    log.AddFiltered(Rec(t0 + 900, 100, noMotion));
+
+    const auto all = ReadAll(log);
+    CHECK(all.size() == 3 && all[2].heartRate == 104);
+  }
+
+  {
+    printf("taking a session back or remarking it reaches the held record\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 60, noMotion));
+    log.AddFiltered(Rec(t0 + 300, 61, noMotion));
+    log.Remark(t0 + 300, ActivityKind::Asleep, ActivityKind::Awake);
+    log.AddFiltered(Rec(t0 + 600, ActivityRecord::heartRateNotMeasured, noMotion));
+    auto all = ReadAll(log);
+    CHECK(all.size() == 3);
+    CHECK(all.size() == 3 && all[0].kind == ActivityKind::Asleep && all[1].kind == ActivityKind::Awake);
+
+    log.AddFiltered(Rec(t0 + 900, 62, noMotion));
+    log.DropSince(t0 + 900);
+    // Had it survived, this would resolve and store it.
+    log.AddFiltered(Rec(t0 + 1200, ActivityRecord::heartRateNotMeasured, noMotion));
+    all = ReadAll(log);
+    CHECK(all.size() == 4);
+    CHECK(all.size() == 4 && all[3].timestamp == t0 + 1200);
+  }
+
   if (failures == 0) {
     printf("\nall checks passed\n");
     return 0;

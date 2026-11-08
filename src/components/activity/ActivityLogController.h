@@ -4,6 +4,7 @@
 
 #include "components/activity/ActivityLog.h"
 #include "components/fs/FS.h"
+#include "components/heartrate/HeartRateFilter.h"
 #include "components/log/CollectableLog.h"
 
 namespace Pinetime {
@@ -59,6 +60,17 @@ namespace Pinetime {
       /// the ordering to guarantee a host never skips a record.
       void Add(const ActivityRecord& record);
 
+      /// Add(), except that a record carrying a heart rate is held back until the next record
+      /// arrives, so that HeartRateFilter can judge its heart rate against the readings before it and
+      /// the one after, folding an octave error back (104 logged as 52 when 52 came before and 53
+      /// after). A record without one goes straight in, after resolving whatever was held, so the
+      /// log stays in time order; the held one is decided on the past alone then.
+      ///
+      /// The held record is invisible to reads and counts until then, and lives only in RAM: a
+      /// reboot loses it, which costs one reading. DropSince() and Remark() do reach it, so taking a
+      /// session back or correcting it to awake works as if it had been stored.
+      void AddFiltered(const ActivityRecord& record);
+
       /// Drops every record at or after a timestamp, so a session can be taken back after the
       /// fact. Trims from the newest end, which the ring supports as cheaply as a release trims
       /// from the oldest, and does nothing to records a host has already been given: they are gone
@@ -109,6 +121,12 @@ namespace Pinetime {
       void Widen();
 
       uint8_t storage[ramBudget] = {};
+
+      /// What AddFiltered() holds back. Touched only from the task that adds, as are DropSince()
+      /// and Remark(), so it needs no lock; the BLE side never sees it.
+      HeartRateFilter heartRateFilter;
+      ActivityRecord held;
+      bool holding = false;
     };
   }
 }

@@ -501,6 +501,7 @@ list(APPEND SOURCE_FILES
         heartratetask/HeartRateTask.cpp
         components/heartrate/HeartRateController.cpp
         components/heartrate/Ppg.cpp
+        components/heartrate/HeartRateFilter.cpp
 
         buttonhandler/ButtonHandler.cpp
         touchhandler/TouchHandler.cpp
@@ -575,6 +576,7 @@ list(APPEND RECOVERY_SOURCE_FILES
         components/heartrate/HeartRateController.cpp
         heartratetask/HeartRateTask.cpp
         components/heartrate/Ppg.cpp
+        components/heartrate/HeartRateFilter.cpp
 
         components/motor/MotorController.cpp
         components/fs/FS.cpp
@@ -707,6 +709,7 @@ set(INCLUDE_FILES
         heartratetask/HeartRateTask.h
         components/heartrate/Ppg.h
         components/heartrate/HeartRateController.h
+        components/heartrate/HeartRateFilter.h
         libs/arduinoFFT/src/arduinoFFT.h
         libs/arduinoFFT/src/defs.h
         libs/arduinoFFT/src/types.h
