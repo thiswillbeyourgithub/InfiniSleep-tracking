@@ -161,6 +161,37 @@ int main() {
     CHECK(f.controller.EpochReading() == 0);
   }
 
+  printf("A watch face goes on showing the last known reading, aging as it goes\n");
+  {
+    using Freshness = HeartRateController::Freshness;
+    constexpr uint32_t t = 1762600000;
+    Fixture f;
+    f.controller.Stop();
+    // Nothing since boot.
+    CHECK(f.controller.ShownAt(t) == (HeartRateController::Shown {0, Freshness::None}));
+    // A background measurement logged 54, then gave the sensor back.
+    f.controller.NoteKnownReading(54, t);
+    CHECK(f.controller.ShownAt(t + 10 * 60) == (HeartRateController::Shown {54, Freshness::Recent}));
+    CHECK(f.controller.ShownAt(t + 30 * 60) == (HeartRateController::Shown {54, Freshness::Aging}));
+    CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
+    // The clock set back by the phone is not an age that wraps around.
+    CHECK(f.controller.ShownAt(t - 3600) == (HeartRateController::Shown {54, Freshness::Recent}));
+    // Nothing logged is not a reading to remember.
+    f.controller.NoteKnownReading(0, t + 3600);
+    CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
+
+    // A measurement still converging keeps the old number up rather than blanking it.
+    f.controller.Start();
+    f.controller.Update(States::NotEnoughData, 0, 0);
+    CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
+    // Its first reading takes over.
+    f.controller.Update(States::Running, 61, 10);
+    CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {61, Freshness::Live}));
+    // A bad window publishes Running with 0: back to the known reading, not to "?".
+    f.controller.Update(States::Running, 0, 0);
+    CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
+  }
+
   printf("%s\n", failures == 0 ? "PASS" : "FAILED");
   return failures == 0 ? 0 : 1;
 }

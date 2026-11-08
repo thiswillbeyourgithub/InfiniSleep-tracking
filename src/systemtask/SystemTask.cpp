@@ -954,6 +954,7 @@ void SystemTask::RecordManualHeartRate() {
   // sleep session that is the same thing picking the watch up says, so it agrees with NoteWearerAwake
   // rather than contradicting the epochs around it.
   record.kind = Controllers::ActivityKind::Awake;
+  heartRateController.NoteKnownReading(heartRate, record.timestamp);
   // Motion is left at not measured, and the accumulator deliberately not taken: it belongs to the
   // epoch path, and emptying it here would rob a tracker epoch of the movement it is meant to report.
 
@@ -999,6 +1000,9 @@ void SystemTask::RecordActivityEpoch() {
     }
     if (heartRate > 0) {
       record.heartRate = heartRate;
+      // What a watch face shows once the sensor is off again, which for a measurement of the
+      // epoch's own is before the screen next comes on.
+      heartRateController.NoteKnownReading(heartRate, record.timestamp);
     }
   }
 

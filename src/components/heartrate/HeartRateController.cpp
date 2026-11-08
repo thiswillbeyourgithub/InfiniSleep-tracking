@@ -54,6 +54,25 @@ uint8_t HeartRateController::EpochReading() const {
   return static_cast<uint8_t>(median);
 }
 
+HeartRateController::Shown HeartRateController::ShownAt(uint32_t nowUtc) const {
+  // A measurement between readings, or still converging, falls back to the last known reading
+  // rather than blanking a number the wearer was looking at a moment ago.
+  if (state == States::Running && heartRate > 0) {
+    return {heartRate, Freshness::Live};
+  }
+  if (knownHeartRate == 0) {
+    return {0, Freshness::None};
+  }
+  const uint32_t age = nowUtc > knownAt ? nowUtc - knownAt : 0;
+  if (age < recentSeconds) {
+    return {knownHeartRate, Freshness::Recent};
+  }
+  if (age < agingSeconds) {
+    return {knownHeartRate, Freshness::Aging};
+  }
+  return {knownHeartRate, Freshness::Old};
+}
+
 void HeartRateController::Start() {
   if (task != nullptr) {
     state = States::NotEnoughData;

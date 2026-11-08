@@ -156,20 +156,9 @@ void WatchFaceDigital::Refresh() {
     }
   }
 
-  heartbeat = heartRateController.HeartRate();
-  heartbeatRunning = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
-  if (heartbeat.IsUpdated() || heartbeatRunning.IsUpdated()) {
-    if (heartbeatRunning.Get()) {
-      lv_obj_set_style_local_text_color(heartbeatIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(0xCE1B1B));
-      char heartRate[heartRateTextSize];
-      lv_label_set_text(heartbeatValue, HeartRateText(heartRateController, heartRate, sizeof(heartRate)));
-    } else {
-      lv_obj_set_style_local_text_color(heartbeatIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, lv_color_hex(0x1B1B1B));
-      lv_label_set_text_static(heartbeatValue, "");
-    }
-
-    lv_obj_realign(heartbeatIcon);
-    lv_obj_realign(heartbeatValue);
+  heartbeat = heartRateController.ShownAt(dateTimeController.UtcSecondsSinceEpoch());
+  if (heartbeat.IsUpdated()) {
+    ShowHeartRate(heartbeatIcon, heartbeatValue, heartbeat.Get(), lv_color_hex(0xCE1B1B));
   }
 
   stepCount = motionController.NbSteps();

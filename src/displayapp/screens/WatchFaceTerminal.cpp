@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <lvgl/lvgl.h>
 #include "displayapp/screens/WatchFaceTerminal.h"
 #include "displayapp/screens/BatteryIcon.h"
@@ -136,15 +137,16 @@ void WatchFaceTerminal::Refresh() {
     }
   }
 
-  heartbeat = heartRateController.HeartRate();
-  heartbeatRunning = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
-  if (heartbeat.IsUpdated() || heartbeatRunning.IsUpdated()) {
-    if (heartbeatRunning.Get()) {
-      char heartRate[heartRateTextSize];
-      lv_label_set_text_fmt(heartbeatValue, "[L_HR]#ee3311 %s bpm#", HeartRateText(heartRateController, heartRate, sizeof(heartRate)));
-    } else {
-      lv_label_set_text_static(heartbeatValue, "[L_HR]#ee3311 ---#");
-    }
+  heartbeat = heartRateController.ShownAt(dateTimeController.UtcSecondsSinceEpoch());
+  if (heartbeat.IsUpdated()) {
+    const auto& shown = heartbeat.Get();
+    const uint32_t colour = lv_color_to32(HeartRateColour(shown.freshness, lv_color_hex(0xEE3311))) & 0xFFFFFF;
+    char heartRate[heartRateTextSize];
+    // Recoloured text takes its colour as hex inside the string, so it is formatted here rather
+    // than set as a style the way the other faces do.
+    char text[32];
+    snprintf(text, sizeof(text), "[L_HR]#%06lx %s bpm#", static_cast<unsigned long>(colour), HeartRateText(shown, heartRate, sizeof(heartRate)));
+    lv_label_set_text(heartbeatValue, text);
   }
 
   stepCount = motionController.NbSteps();

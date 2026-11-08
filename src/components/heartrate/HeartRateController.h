@@ -94,6 +94,56 @@ namespace Pinetime {
       static constexpr uint8_t epochAgreeBpm = 5;
       static constexpr uint8_t epochAgreePercent = 70;
 
+      /// Remembers a reading the watch stood behind, the one it logged, and when it was taken in UTC
+      /// seconds, so that a screen can go on showing it once the measurement is over. A measurement
+      /// the watch runs on its own schedule only runs with the screen off and is stopped before the
+      /// screen comes back on, so without this a watch face would almost never have a number.
+      void NoteKnownReading(uint8_t bpm, uint32_t utcSeconds) {
+        if (bpm > 0) {
+          knownHeartRate = bpm;
+          knownAt = utcSeconds;
+        }
+      }
+
+      /// How much a heart rate shown on a screen can be trusted to still be the wearer's.
+      enum class Freshness {
+        /// A measurement is running and this is its reading.
+        Live,
+        /// Measured within recentSeconds.
+        Recent,
+        /// Measured within agingSeconds.
+        Aging,
+        /// Older than that.
+        Old,
+        /// Nothing measured since the watch started.
+        None,
+      };
+
+      static constexpr uint32_t recentSeconds = 15 * 60;
+      static constexpr uint32_t agingSeconds = 60 * 60;
+
+      struct Shown {
+        /// 0 for Freshness::None, and for a live measurement that has no reading yet.
+        uint8_t heartRate;
+        Freshness freshness;
+
+        bool operator==(const Shown& other) const {
+          return heartRate == other.heartRate && freshness == other.freshness;
+        }
+
+        bool operator!=(const Shown& other) const {
+          return !(*this == other);
+        }
+      };
+
+      /// What a screen should show at nowUtc: the running measurement's reading if it has one,
+      /// otherwise the last known reading and how old it is.
+      ///
+      /// For example, 54 noted at 14:00 and nothing running reads {54, Recent} at 14:10,
+      /// {54, Aging} at 14:30 and {54, Old} at 15:05. A clock set backwards since counts as
+      /// Recent rather than an age that wrapped around.
+      Shown ShownAt(uint32_t nowUtc) const;
+
       void SetService(Pinetime::Controllers::HeartRateService* service);
 
       /// Whether the wearer can see what the sensor is measuring, which is whether the screen is on.
@@ -128,6 +178,8 @@ namespace Pinetime {
       uint8_t uncertainty = 0;
       std::array<uint8_t, epochReadingCapacity> epochReadings {};
       uint8_t epochReadingCount = 0;
+      uint8_t knownHeartRate = 0;
+      uint32_t knownAt = 0;
       bool wearerWatching = true;
       Pinetime::Controllers::HeartRateService* service = nullptr;
     };
