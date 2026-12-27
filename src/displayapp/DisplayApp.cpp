@@ -518,6 +518,9 @@ void DisplayApp::Refresh() {
               default:
                 break;
             }
+          } else if (currentApp == Apps::Logging && gesture == TouchEvents::SwipeRight) {
+            /* At the root, the same lateral gesture leaves Logging for the app that opened it. */
+            LoadPreviousScreen();
           } else if (gesture == LoadDirToReturnSwipe(appStackDirections.Top())) {
             LoadPreviousScreen();
           }
@@ -526,7 +529,11 @@ void DisplayApp::Refresh() {
         }
       } break;
       case Messages::ButtonPushed:
-        if (!currentScreen->OnButtonPushed()) {
+        /* Logging is meant for quick capture, so its side button always leaves straight for the
+         * watch face. Swipe right remains the one-step back through its views and groups. */
+        if (currentApp == Apps::Logging) {
+          LoadWatchFace(DisplayApp::FullRefreshDirections::Down);
+        } else if (!currentScreen->OnButtonPushed()) {
           if (currentApp == Apps::Clock) {
             PushMessageToSystemTask(System::Messages::GoToSleep);
           } else {

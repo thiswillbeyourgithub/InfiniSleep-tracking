@@ -420,18 +420,6 @@ void Logging::OnButtonEvent(lv_obj_t* obj, lv_event_t event) {
   }
 }
 
-bool Logging::OnButtonPushed() {
-  if (view != View::Menu) {
-    BuildMenu();
-    return true;
-  }
-  if (AtRoot()) {
-    return false;
-  }
-  GoUp();
-  return true;
-}
-
 bool Logging::OnTouchEvent(TouchEvents event) {
   switch (event) {
     case TouchEvents::SwipeRight:

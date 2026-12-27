@@ -51,7 +51,6 @@ namespace Pinetime {
 
         void Refresh() override;
         void OnButtonEvent(lv_obj_t* obj, lv_event_t event);
-        bool OnButtonPushed() override;
         bool OnTouchEvent(TouchEvents event) override;
 
       private:
