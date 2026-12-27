@@ -21,7 +21,7 @@ namespace Pinetime {
       HeartRateController() = default;
       void Start();
       void Stop();
-      void Update(States newState, uint8_t heartRate, uint8_t uncertainty);
+      void Update(States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t windowSerial);
 
       void SetHeartRateTask(Applications::HeartRateTask* task);
 

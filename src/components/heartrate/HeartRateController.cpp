@@ -6,7 +6,7 @@
 
 using namespace Pinetime::Controllers;
 
-void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate, uint8_t uncertainty) {
+void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t /*windowSerial*/) {
   // Stopped means nobody has a measurement running, so this sample belongs to one that has already
   // ended: the heart rate task reads the sensor on its own schedule and can finish a cycle after
   // Stop() has been called but before it has taken the message off its queue. Letting that through

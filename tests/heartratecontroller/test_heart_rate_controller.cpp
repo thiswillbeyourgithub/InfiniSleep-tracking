@@ -42,12 +42,18 @@ namespace {
       controller.Start();
     }
 
+    void Update(States newState, uint8_t bpm, uint8_t uncertainty) {
+      controller.Update(newState, bpm, uncertainty, nextWindowSerial++);
+    }
+
     // `count` settled readings, one per full window as the task publishes them.
     void Settled(uint8_t bpm, int count) {
       for (int idx = 0; idx < count; idx++) {
-        controller.Update(States::Running, bpm, 5);
+        Update(States::Running, bpm, 5);
       }
     }
+
+    uint32_t nextWindowSerial = 1;
   };
 
   constexpr int enough = HeartRateController::epochMinReadings;
@@ -58,22 +64,22 @@ int main() {
   printf("Convergence needs several full windows, not the first one\n");
   {
     Fixture f;
-    f.controller.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
     CHECK(!f.controller.IsConverged());
-    f.controller.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
     CHECK(!f.controller.IsConverged());
-    f.controller.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
     CHECK(f.controller.IsConverged());
     // A coarse half-window estimate breaks the run of full-window evidence.
-    f.controller.Update(States::Running, 64, 10);
+    f.Update(States::Running, 64, 10);
     CHECK(!f.controller.IsConverged());
-    f.controller.Update(States::Running, 64, 5);
-    f.controller.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
     CHECK(!f.controller.IsConverged());
-    f.controller.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
     CHECK(f.controller.IsConverged());
     // A rejected window does the same.
-    f.controller.Update(States::NotEnoughData, 0, 0);
+    f.Update(States::NotEnoughData, 0, 0);
     CHECK(!f.controller.IsConverged());
   }
 
@@ -91,11 +97,11 @@ int main() {
   printf("A bad window at the end of the epoch keeps the good readings before it\n");
   {
     Fixture f;
-    f.controller.Update(States::NotEnoughData, 0, 0);
-    f.controller.Update(States::Running, 64, 10);
+    f.Update(States::NotEnoughData, 0, 0);
+    f.Update(States::Running, 64, 10);
     f.Settled(62, enough);
     // What HeartRateTask publishes when Ppg asks for a reset after a good window.
-    f.controller.Update(States::Running, 0, 0);
+    f.Update(States::Running, 0, 0);
     // The snapshot the epoch used to take: nothing to record.
     CHECK(f.controller.HeartRate() == 0);
     CHECK(f.controller.EpochReading() == 62);
@@ -106,13 +112,13 @@ int main() {
     Fixture f;
     // The half window estimate: Ppg reports it with the 10 bpm resolution of half a window.
     for (int idx = 0; idx < 2 * enough; idx++) {
-      f.controller.Update(States::Running, 64, 10);
+      f.Update(States::Running, 64, 10);
     }
     CHECK(f.controller.HeartRate() == 64);
     CHECK(f.controller.EpochReading() == 0);
     // Windows that disagree by more than the bound are not settled either.
     for (int idx = 0; idx < 2 * enough; idx++) {
-      f.controller.Update(States::Running, 66, 12);
+      f.Update(States::Running, 66, 12);
     }
     CHECK(f.controller.EpochReading() == 0);
     f.Settled(63, enough);
@@ -173,8 +179,8 @@ int main() {
   printf("Nothing converged means no reading\n");
   {
     Fixture f;
-    f.controller.Update(States::NotEnoughData, 0, 0);
-    f.controller.Update(States::NotEnoughData, 0, 0);
+    f.Update(States::NotEnoughData, 0, 0);
+    f.Update(States::NotEnoughData, 0, 0);
     CHECK(f.controller.EpochReading() == 0);
   }
 
@@ -185,7 +191,7 @@ int main() {
     f.controller.Stop();
     f.controller.ClearEpochReadings();
     f.controller.Start();
-    f.controller.Update(States::NotEnoughData, 0, 0);
+    f.Update(States::NotEnoughData, 0, 0);
     CHECK(f.controller.EpochReading() == 0);
   }
 
@@ -218,20 +224,20 @@ int main() {
 
     // A measurement still converging keeps the old number up rather than blanking it.
     f.controller.Start();
-    f.controller.Update(States::NotEnoughData, 0, 0);
+    f.Update(States::NotEnoughData, 0, 0);
     CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
     // Its first reading takes over.
-    f.controller.Update(States::Running, 61, 10);
+    f.Update(States::Running, 61, 10);
     CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {61, Freshness::Live}));
     // A bad window publishes Running with 0: back to the known reading, not to "?".
-    f.controller.Update(States::Running, 0, 0);
+    f.Update(States::Running, 0, 0);
     CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
   }
 
   printf("A missing BLE service does not crash a reading\n");
   {
     Fixture f {false};
-    f.controller.Update(States::Running, 64, 5);
+    f.Update(States::Running, 64, 5);
     CHECK(f.controller.HeartRate() == 64);
   }
 
