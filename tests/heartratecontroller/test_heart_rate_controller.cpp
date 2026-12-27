@@ -45,7 +45,7 @@ namespace {
     }
 
     void UpdateAt(States newState, uint8_t bpm, uint8_t uncertainty, uint32_t windowSerial) {
-      controller.Update(newState, bpm, uncertainty, windowSerial);
+      controller.Update(newState, bpm, uncertainty, controller.Generation(), windowSerial);
     }
 
     void Update(States newState, uint8_t bpm, uint8_t uncertainty) {
@@ -291,20 +291,21 @@ int main() {
     int firstEpochSample = -1;
     int firstEpochBpm = 0;
     for (int idx = 0; idx < 30 * 1000 / Ppg::deltaTms; idx++) {
+      const uint32_t generation = controller.Generation();
       phase += 2.0f * pi * (72.0f / 60.0f) / sampleRate;
       const float value = 20000.0f + 200.0f * std::sin(phase) + 50.0f * std::sin(2.0f * phase + 0.7f);
       const int8_t ambient = ppg.Preprocess(static_cast<uint16_t>(value), 100);
       if (ambient > 0) {
         ppg.Reset(true);
-        controller.Update(States::NotEnoughData, 0, 0, ppg.WindowSerial());
+        controller.Update(States::NotEnoughData, 0, 0, generation, ppg.WindowSerial());
         continue;
       }
       const int bpm = ppg.HeartRate();
       const Ppg::WindowStatus status = ppg.Status();
       if (status == Ppg::WindowStatus::Valid) {
-        controller.Update(States::Running, bpm, ppg.Uncertainty(), ppg.WindowSerial());
+        controller.Update(States::Running, bpm, ppg.Uncertainty(), generation, ppg.WindowSerial());
       } else if (status != Ppg::WindowStatus::NoWindow) {
-        controller.Update(States::NotEnoughData, 0, 0, ppg.WindowSerial());
+        controller.Update(States::NotEnoughData, 0, 0, generation, ppg.WindowSerial());
       }
       if (firstConvergedSample < 0 && controller.IsConverged()) {
         firstConvergedSample = idx;

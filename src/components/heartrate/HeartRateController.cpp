@@ -7,7 +7,11 @@
 
 using namespace Pinetime::Controllers;
 
-void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t windowSerial) {
+void HeartRateController::Update(HeartRateController::States newState,
+                                 uint8_t heartRate,
+                                 uint8_t uncertainty,
+                                 uint32_t /*generation*/,
+                                 uint32_t windowSerial) {
   if (windowSerial < lastWindowSerial) {
     return;
   }
@@ -21,8 +25,7 @@ void HeartRateController::Update(HeartRateController::States newState, uint8_t h
   // Stop() has been called but before it has taken the message off its queue. Letting that through
   // puts the state back to Running behind the back of whoever stopped it, which leaves a watch face
   // showing the reading for hours and, worse, leaves anything asking the controller who owns the
-  // sensor with a permanently wrong answer. Advancing the serial floor above still prevents this
-  // late window from being delivered again after a subsequent Start().
+  // sensor with a permanently wrong answer.
   if (state == States::Stopped) {
     return;
   }
@@ -104,6 +107,7 @@ HeartRateController::Shown HeartRateController::ShownAt(uint32_t nowUtc) const {
 }
 
 void HeartRateController::Start() {
+  acquisitionGeneration++;
   state = States::NotEnoughData;
   // Whatever the last run left behind is not this run's reading, and must not be taken for one
   // before the sensor has said anything.
@@ -116,6 +120,7 @@ void HeartRateController::Start() {
 }
 
 void HeartRateController::Stop() {
+  acquisitionGeneration++;
   state = States::Stopped;
   heartRate = 0;
   uncertainty = 0;

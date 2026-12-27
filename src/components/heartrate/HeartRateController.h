@@ -21,7 +21,14 @@ namespace Pinetime {
       HeartRateController() = default;
       void Start();
       void Stop();
-      void Update(States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t windowSerial);
+
+      /// Identifies the current acquisition and epoch-evidence generation. The heart rate task
+      /// captures this before a sensor cycle and returns it with that cycle's Update().
+      uint32_t Generation() const {
+        return acquisitionGeneration;
+      }
+
+      void Update(States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t generation, uint32_t windowSerial);
 
       void SetHeartRateTask(Applications::HeartRateTask* task);
 
@@ -83,6 +90,7 @@ namespace Pinetime {
       /// this call. Called at the start of every attempt of an activity epoch, so a reading from an
       /// earlier measurement is never taken for this one's.
       void ClearEpochReadings() {
+        acquisitionGeneration++;
         epochReadingCount = 0;
         lastEpochWindowSerial = 0;
       }
@@ -179,6 +187,7 @@ namespace Pinetime {
 
     private:
       Applications::HeartRateTask* task = nullptr;
+      uint32_t acquisitionGeneration = 0;
       States state = States::Stopped;
       uint8_t heartRate = 0;
       uint8_t uncertainty = 0;
