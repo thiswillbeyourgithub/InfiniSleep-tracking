@@ -15,8 +15,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$here/../.."
 out="${TMPDIR:-/tmp}/test_heart_rate_controller"
 
-${CXX:-c++} -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined \
+${CXX:-c++} -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined -pthread \
   -I "$here/stubs" \
+  -I "$root/tests/stubs" \
   -I "$root/src" \
   "$here/test_heart_rate_controller.cpp" \
   "$root/src/components/heartrate/HeartRateController.cpp" \

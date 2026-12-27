@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <FreeRTOS.h>
+#include <semphr.h>
 #include <components/ble/HeartRateService.h>
 
 namespace Pinetime {
@@ -18,15 +20,13 @@ namespace Pinetime {
     public:
       enum class States { Stopped, NotEnoughData, NoTouch, Running };
 
-      HeartRateController() = default;
+      HeartRateController();
       void Start();
       void Stop();
 
       /// Identifies the current acquisition and epoch-evidence generation. The heart rate task
       /// captures this before a sensor cycle and returns it with that cycle's Update().
-      uint32_t Generation() const {
-        return acquisitionGeneration;
-      }
+      uint32_t Generation() const;
 
       /// Applies one sensor-cycle publication. A generation older than Generation() is ignored before
       /// it can change the reading, convergence, epoch evidence or serial floor.
@@ -34,13 +34,9 @@ namespace Pinetime {
 
       void SetHeartRateTask(Applications::HeartRateTask* task);
 
-      States State() const {
-        return state;
-      }
+      States State() const;
 
-      uint8_t HeartRate() const {
-        return heartRate;
-      }
+      uint8_t HeartRate() const;
 
       /// Half width in bpm of the spread of the readings behind HeartRate(), or 0 when there is no
       /// reading.
@@ -48,9 +44,7 @@ namespace Pinetime {
       /// A measurement publishes a coarse estimate off half a window a few seconds in and tightens
       /// it as full windows arrive and agree, so the number on its own says nothing about how much
       /// signal is behind it. See Ppg::Uncertainty.
-      uint8_t Uncertainty() const {
-        return uncertainty;
-      }
+      uint8_t Uncertainty() const;
 
       /// Whether the reading is settled enough to stand on its own, rather than being shown as a
       /// range and kept out of the activity log, which EpochReading() and
@@ -63,10 +57,7 @@ namespace Pinetime {
       /// distinct full-window serials before manual logging treats the value as settled.
       static constexpr uint8_t convergedWindowsRequired = 3;
 
-      bool IsConverged() const {
-        return heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty &&
-               convergedWindowCount >= convergedWindowsRequired;
-      }
+      bool IsConverged() const;
 
       /// The heart rate a scheduled measurement settled on since ClearEpochReadings(), or 0 when
       /// its readings do not agree well enough to call it one.
@@ -92,11 +83,7 @@ namespace Pinetime {
       /// this call, and invalidates any sensor cycle already in flight. Called at the start of every
       /// attempt of an activity epoch, so a reading from an earlier measurement is never taken for
       /// this one's.
-      void ClearEpochReadings() {
-        acquisitionGeneration++;
-        epochReadingCount = 0;
-        lastEpochWindowSerial = 0;
-      }
+      void ClearEpochReadings();
 
       /// Independent full windows arrive every 6.5 seconds with the current 64-sample window and
       /// 5-sample slide. Sixteen hold the longest measurement an epoch runs,
@@ -115,12 +102,7 @@ namespace Pinetime {
       /// seconds, so that a screen can go on showing it once the measurement is over. A measurement
       /// the watch runs on its own schedule only runs with the screen off and is stopped before the
       /// screen comes back on, so without this a watch face would almost never have a number.
-      void NoteKnownReading(uint8_t bpm, uint32_t utcSeconds) {
-        if (bpm > 0) {
-          knownHeartRate = bpm;
-          knownAt = utcSeconds;
-        }
-      }
+      void NoteKnownReading(uint8_t bpm, uint32_t utcSeconds);
 
       /// How much a heart rate shown on a screen can be trusted to still be the wearer's.
       enum class Freshness {
@@ -180,15 +162,15 @@ namespace Pinetime {
       /// timestamp and the kind the watch actually recorded.
       ///
       /// The reading is still kept either way, since the log reads it back from here.
-      void SetWearerWatching(bool watching) {
-        wearerWatching = watching;
-      }
+      void SetWearerWatching(bool watching);
 
-      bool IsWearerWatching() const {
-        return wearerWatching;
-      }
+      bool IsWearerWatching() const;
 
     private:
+      // Resets one acquisition. The caller must hold mutex.
+      void ResetLocked(States newState);
+
+      SemaphoreHandle_t mutex;
       Applications::HeartRateTask* task = nullptr;
       uint32_t acquisitionGeneration = 0;
       States state = States::Stopped;
