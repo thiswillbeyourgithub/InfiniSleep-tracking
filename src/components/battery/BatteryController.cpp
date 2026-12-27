@@ -1,5 +1,6 @@
 #include "components/battery/BatteryController.h"
 #include "drivers/PinMap.h"
+#include "utility/AtomicFile.h"
 #include <hal/nrf_gpio.h>
 #include <nrfx_saadc.h>
 #include <algorithm>
@@ -75,15 +76,28 @@ void Battery::Flush() {
   }
   taskENTER_CRITICAL();
   const LearnedCurveFile file {learnedCurveVersion, observedTermination, learnedCurve.Learned()};
+  // Clear only for this attempt. A failure restores it below, while a power event or ADC sample
+  // during the write can set it again for the next awake pass.
   dirty = false;
   taskEXIT_CRITICAL();
-  lfs_file_t handle;
-  if (fs->FileOpen(&handle, learnedCurvePath, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC) != LFS_ERR_OK) {
-    return;
+
+  const bool written = Pinetime::Utility::WriteFileAtomically(*fs,
+                                                               learnedCurvePath,
+                                                               temporaryLearnedCurvePath,
+                                                               reinterpret_cast<const uint8_t*>(&file),
+                                                               sizeof(file));
+
+  taskENTER_CRITICAL();
+  if (!written) {
+    // In particular, do not advance savedTermination: the live file still holds the old image.
+    dirty = true;
+  } else {
+    savedTermination = file.observedTermination;
+    // Do not erase a change that arrived while flash was busy. Usually the power event already set
+    // dirty; comparing the snapshot also covers a termination updated by the ADC callback.
+    dirty = dirty || observedTermination != file.observedTermination || learnedCurve.Learned() != file.minutes;
   }
-  fs->FileWrite(&handle, reinterpret_cast<const uint8_t*>(&file), sizeof(file));
-  fs->FileClose(&handle);
-  savedTermination = file.observedTermination;
+  taskEXIT_CRITICAL();
 }
 
 void Battery::MeasureVoltage() {

@@ -26,7 +26,7 @@ done
 # The controller tests compile the production .cpp against narrow hardware stubs. The named-file
 # filesystem and its fault injection are shared with the bond storage tests, including atomic
 # rename and short-write behaviour.
-for test in test_battery_controller test_battery_controller_adc; do
+for test in test_battery_controller test_battery_controller_adc test_battery_controller_flush; do
   ${CXX:-c++} -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined \
     -I "$here/stubs" -I "$here/../bond/stubs" -I "$here/../stubs" -I "$root/src" \
     "$here/$test.cpp" "$root/src/components/battery/BatteryController.cpp" \

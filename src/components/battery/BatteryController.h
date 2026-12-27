@@ -65,6 +65,7 @@ namespace Pinetime {
       FS* fs = nullptr;
 
       static constexpr const char* learnedCurvePath = "/battery_curve.dat";
+      static constexpr const char* temporaryLearnedCurvePath = "/battery_curve.tmp";
       static constexpr uint8_t learnedCurveVersion = 1;
       struct LearnedCurveFile {
         uint8_t version;

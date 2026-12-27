@@ -27,12 +27,14 @@ namespace Pinetime {
     public:
       std::map<std::string, std::vector<uint8_t>> files;
 
+      int openCalls = 0;
       int readCalls = 0;
       int writeCalls = 0;
       int closeCalls = 0;
       int renameCalls = 0;
       int deleteCalls = 0;
 
+      int failOpenCall = -1;
       int failReadCall = -1;
       int failWriteCall = -1;
       int failCloseCall = -1;
@@ -43,6 +45,10 @@ namespace Pinetime {
       bool failRename = false;
 
       int FileOpen(lfs_file_t* file, const char* path, int flags) {
+        const int call = openCalls++;
+        if (call == failOpenCall) {
+          return -1;
+        }
         file->path = path;
         file->pos = 0;
         const auto existing = files.find(path);
