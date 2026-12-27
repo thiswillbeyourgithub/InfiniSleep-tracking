@@ -48,12 +48,15 @@ namespace Pinetime {
       /// SystemTask::RecordManualHeartRate see to.
       ///
       /// The bound sits just under what half a window can resolve (Ppg::earlyDataLength, 10 bpm at
-      /// the current window lengths), so a coarse estimate never passes for a settled reading, and a
-      /// full window reading only passes while the recent windows behind it agree.
+      /// the current window lengths), so a coarse estimate never passes for a settled reading.
       static constexpr uint8_t convergedUncertainty = 9;
+      /// One full window can be a clean-looking arm swing or footstep. Require a short run of
+      /// consecutive full-window updates before manual logging treats the value as settled.
+      static constexpr uint8_t convergedWindowsRequired = 3;
 
       bool IsConverged() const {
-        return heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty;
+        return heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty &&
+               convergedWindowCount >= convergedWindowsRequired;
       }
 
       /// The heart rate a scheduled measurement settled on since ClearEpochReadings(), or 0 when
@@ -176,6 +179,7 @@ namespace Pinetime {
       States state = States::Stopped;
       uint8_t heartRate = 0;
       uint8_t uncertainty = 0;
+      uint8_t convergedWindowCount = 0;
       std::array<uint8_t, epochReadingCapacity> epochReadings {};
       uint8_t epochReadingCount = 0;
       uint8_t knownHeartRate = 0;

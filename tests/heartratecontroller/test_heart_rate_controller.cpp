@@ -33,9 +33,11 @@ namespace {
     HeartRateService service;
     HeartRateController controller;
 
-    Fixture() {
+    explicit Fixture(bool withService = true) {
       controller.SetHeartRateTask(&task);
-      controller.SetService(&service);
+      if (withService) {
+        controller.SetService(&service);
+      }
       controller.ClearEpochReadings();
       controller.Start();
     }
@@ -52,6 +54,40 @@ namespace {
 }
 
 int main() {
+  setbuf(stdout, nullptr);
+  printf("Convergence needs several full windows, not the first one\n");
+  {
+    Fixture f;
+    f.controller.Update(States::Running, 64, 5);
+    CHECK(!f.controller.IsConverged());
+    f.controller.Update(States::Running, 64, 5);
+    CHECK(!f.controller.IsConverged());
+    f.controller.Update(States::Running, 64, 5);
+    CHECK(f.controller.IsConverged());
+    // A coarse half-window estimate breaks the run of full-window evidence.
+    f.controller.Update(States::Running, 64, 10);
+    CHECK(!f.controller.IsConverged());
+    f.controller.Update(States::Running, 64, 5);
+    f.controller.Update(States::Running, 64, 5);
+    CHECK(!f.controller.IsConverged());
+    f.controller.Update(States::Running, 64, 5);
+    CHECK(f.controller.IsConverged());
+    // A rejected window does the same.
+    f.controller.Update(States::NotEnoughData, 0, 0);
+    CHECK(!f.controller.IsConverged());
+  }
+
+  printf("Start and Stop update the state even before a task is attached\n");
+  {
+    HeartRateController controller;
+    controller.Start();
+    CHECK(controller.State() == States::NotEnoughData);
+    CHECK(controller.HeartRate() == 0);
+    CHECK(controller.Uncertainty() == 0);
+    controller.Stop();
+    CHECK(controller.State() == States::Stopped);
+  }
+
   printf("A bad window at the end of the epoch keeps the good readings before it\n");
   {
     Fixture f;
@@ -190,6 +226,13 @@ int main() {
     // A bad window publishes Running with 0: back to the known reading, not to "?".
     f.controller.Update(States::Running, 0, 0);
     CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
+  }
+
+  printf("A missing BLE service does not crash a reading\n");
+  {
+    Fixture f {false};
+    f.controller.Update(States::Running, 64, 5);
+    CHECK(f.controller.HeartRate() == 64);
   }
 
   printf("%s\n", failures == 0 ? "PASS" : "FAILED");

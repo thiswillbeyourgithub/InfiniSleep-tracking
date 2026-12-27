@@ -21,12 +21,23 @@ void HeartRateController::Update(HeartRateController::States newState, uint8_t h
   this->uncertainty = uncertainty;
   if (this->heartRate != heartRate) {
     this->heartRate = heartRate;
-    if (wearerWatching) {
+    if (wearerWatching && service != nullptr) {
       service->OnNewHeartRateValue(heartRate);
     }
   }
-  // After the fields above are written, since IsConverged() reads them.
-  if (newState == States::Running && IsConverged() && epochReadingCount < epochReadingCapacity) {
+
+  const bool settled = newState == States::Running && heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty;
+  if (settled) {
+    if (convergedWindowCount < convergedWindowsRequired) {
+      convergedWindowCount++;
+    }
+  } else {
+    convergedWindowCount = 0;
+  }
+
+  // Epoch evidence keeps every settled full window; IsConverged() is the stricter public decision
+  // for manual logging.
+  if (settled && epochReadingCount < epochReadingCapacity) {
     epochReadings[epochReadingCount++] = heartRate;
   }
 }
@@ -74,18 +85,23 @@ HeartRateController::Shown HeartRateController::ShownAt(uint32_t nowUtc) const {
 }
 
 void HeartRateController::Start() {
+  state = States::NotEnoughData;
+  // Whatever the last run left behind is not this run's reading, and must not be taken for one
+  // before the sensor has said anything.
+  heartRate = 0;
+  uncertainty = 0;
+  convergedWindowCount = 0;
   if (task != nullptr) {
-    state = States::NotEnoughData;
-    // Whatever the last run left behind is not this run's reading, and must not be taken for one
-    // before the sensor has said anything.
-    uncertainty = 0;
     task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::StartMeasurement);
   }
 }
 
 void HeartRateController::Stop() {
+  state = States::Stopped;
+  heartRate = 0;
+  uncertainty = 0;
+  convergedWindowCount = 0;
   if (task != nullptr) {
-    state = States::Stopped;
     task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::StopMeasurement);
   }
 }
