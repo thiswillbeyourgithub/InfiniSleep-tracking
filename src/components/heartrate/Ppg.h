@@ -154,7 +154,7 @@ namespace Pinetime {
       bool HasMotionArtifact() const;
       void UpdateAlsThreshold();
       void ResetSpectralAverage();
-      void ResetHeartRateAverage(bool preserveReference = false);
+      void ResetHeartRateAverage();
       int InvalidWindow();
       int ProcessHeartRate(bool init);
       int EarlyHeartRate();

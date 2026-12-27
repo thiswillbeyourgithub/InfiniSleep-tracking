@@ -234,22 +234,20 @@ void Ppg::ResetSpectralAverage() {
   spectrum.fill(0.0f);
 }
 
-void Ppg::ResetHeartRateAverage(bool preserveReference) {
+void Ppg::ResetHeartRateAverage() {
   avgIndex = 0;
   dataAverage.fill(0.0f);
-  if (!preserveReference) {
-    lastPeakLocation = 0.0f;
-    octaveJumps = 0;
-  }
+  lastPeakLocation = 0.0f;
   uncertainty = 0;
   hrSpread = 0.0f;
+  octaveJumps = 0;
 }
 
 int Ppg::InvalidWindow() {
-  // A bad window is not evidence for the old reading. Do not average the positive survivors of the
-  // previous one and publish them again as fresh confirmation. Keep the last peak only as a reference
-  // for rejecting a transient octave jump when a valid window returns; it is not itself published here.
-  ResetHeartRateAverage(true);
+  // A bad window is not evidence for the old reading, so do not publish the positive survivors of the
+  // previous average as fresh confirmation. Keep that average internally: when a valid window returns,
+  // its spread against the new one is what makes the uncertainty honest during a transition.
+  uncertainty = 0;
   UpdateAlsThreshold();
   windowStatus = WindowStatus::Invalid;
   return 0;

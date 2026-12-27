@@ -7,6 +7,7 @@
 //
 // Ppg needs no stubs: it depends on arduinoFFT, which is a header, and on nothing else.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -41,6 +42,7 @@ namespace {
     int invalidWindows = 0;
     int artifactWindows = 0;
     int heldBackWindows = 0;
+    int heldBackPublications = 0;
 
     bool Any() const {
       return !readings.empty();
@@ -89,6 +91,14 @@ namespace {
       }
       return worst;
     }
+  };
+
+  struct StepRun {
+    std::vector<Reading> readings;
+    int heldBackWindows = 0;
+    int heldBackPublications = 0;
+    float firstTargetAt = -1.0f;
+    int maxUncertainty = 0;
   };
 
   // A pulse the sensor could plausibly see: a fundamental at the heart rate, a second harmonic for
@@ -140,6 +150,9 @@ namespace {
         run.artifactWindows++;
       } else if (ppg.Status() == Ppg::WindowStatus::HeldBack) {
         run.heldBackWindows++;
+        if (reading > 0) {
+          run.heldBackPublications++;
+        }
       }
       if (ambient > 0) {
         ppg.Reset(true);
@@ -147,6 +160,40 @@ namespace {
       }
       if (reading > 0) {
         run.readings.push_back({idx, reading, ppg.Uncertainty()});
+      }
+    }
+    return run;
+  }
+
+  StepRun MeasureStep(float from, float to) {
+    constexpr float stepAt = 15.0f;
+    constexpr float seconds = 50.0f;
+    Ppg ppg;
+    StepRun run;
+    float phase = 0.0f;
+    const int samples = static_cast<int>(seconds * sampleRate);
+    for (int idx = 0; idx < samples; idx++) {
+      const float t = static_cast<float>(idx) / sampleRate;
+      const float bpm = t < stepAt ? from : to;
+      // Continuous phase avoids manufacturing a click that is not present in a real rate change.
+      phase += 2.0f * pi * (bpm / 60.0f) / sampleRate;
+      const float value = 20000.0f + 200.0f * sinf(phase) + 50.0f * sinf(2.0f * phase + 0.7f);
+      ppg.Preprocess(static_cast<uint16_t>(value), 100);
+      const int reading = ppg.HeartRate();
+      const auto status = ppg.Status();
+      if (status == Ppg::WindowStatus::HeldBack) {
+        run.heldBackWindows++;
+        if (reading > 0) {
+          run.heldBackPublications++;
+        }
+      }
+      if (status != Ppg::WindowStatus::Valid || reading <= 0) {
+        continue;
+      }
+      run.readings.push_back({idx, reading, ppg.Uncertainty()});
+      run.maxUncertainty = std::max(run.maxUncertainty, static_cast<int>(ppg.Uncertainty()));
+      if (t >= stepAt && run.firstTargetAt < 0.0f && std::abs(reading - static_cast<int>(to)) <= 3) {
+        run.firstTargetAt = t;
       }
     }
     return run;
@@ -276,6 +323,38 @@ int main() {
            run.WorstError(120.0f));
     CHECK(run.Any());
     CHECK(run.WorstError(120.0f) <= 3);
+  }
+
+  // A sustained rate change must eventually beat the octave hold-back, but a window waiting for
+  // confirmation must not republish the old rate as fresh, tightly bounded evidence.
+  printf("sustained heart rate steps\n");
+  for (const auto& [from, to] : {std::pair {60.0f, 120.0f}, std::pair {60.0f, 110.0f}, std::pair {120.0f, 60.0f}}) {
+    const StepRun run = MeasureStep(from, to);
+    printf("  %3.0f to %3.0f: %2zu readings, %d held back, target at %.1f s\n",
+           from,
+           to,
+           run.readings.size(),
+           run.heldBackWindows,
+           run.firstTargetAt);
+    CHECK(run.heldBackWindows > 0);
+    CHECK(run.heldBackPublications == 0);
+    CHECK(run.firstTargetAt >= 15.0f && run.firstTargetAt <= 30.0f);
+    CHECK(!run.readings.empty() && std::abs(run.readings.back().bpm - static_cast<int>(to)) <= 3);
+  }
+
+  // This step is outside the octave ratio window. Old and new evidence must widen the reported range
+  // while the average moves, rather than resetting the spread and claiming a precise intermediate value.
+  {
+    const StepRun run = MeasureStep(60.0f, 100.0f);
+    printf("   60 to 100: %2zu readings, target at %.1f s, widest range +- %d bpm\n",
+           run.readings.size(),
+           run.firstTargetAt,
+           run.maxUncertainty);
+    CHECK(run.heldBackWindows == 0);
+    CHECK(run.heldBackPublications == 0);
+    CHECK(run.maxUncertainty >= 20);
+    CHECK(run.firstTargetAt >= 15.0f && run.firstTargetAt <= 35.0f);
+    CHECK(!run.readings.empty() && std::abs(run.readings.back().bpm - 100) <= 3);
   }
 
   // Artifact rejection must cost a still wrist nothing: whatever the pulse strength, the noise or
