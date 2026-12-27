@@ -51,7 +51,7 @@ namespace Pinetime {
       /// the current window lengths), so a coarse estimate never passes for a settled reading.
       static constexpr uint8_t convergedUncertainty = 9;
       /// One full window can be a clean-looking arm swing or footstep. Require a short run of
-      /// consecutive full-window updates before manual logging treats the value as settled.
+      /// distinct full-window serials before manual logging treats the value as settled.
       static constexpr uint8_t convergedWindowsRequired = 3;
 
       bool IsConverged() const {
@@ -66,9 +66,11 @@ namespace Pinetime {
       /// window, one bad window makes the task publish Running with 0 until the next good one lands
       /// a few seconds later. The first settled reading is not much better: an arm swing or a
       /// footstep is as clean and periodic as a pulse, and a few seconds of one settle just as well.
-      /// So every settled reading is kept and the epoch takes their median, provided at least
-      /// epochMinReadings of them came in and epochAgreePercent of them lie within epochAgreeBpm of
-      /// it. Readings that disagree by more than that are either a heart rate still moving, after
+      /// So settled full windows are considered and the epoch takes their median, provided at least
+      /// epochMinReadings independent ones came in and epochAgreePercent of them lie within
+      /// epochAgreeBpm of it. Consecutive windows share 59 of 64 samples, so a window is appended
+      /// only when its serial is at least Ppg::independentWindowStride beyond the previous one.
+      /// Readings that disagree by more than that are either a heart rate still moving, after
       /// exercise, or something other than a heart rate; neither is a resting value worth logging,
       /// and the epoch measures longer or tries again instead.
       ///
@@ -82,16 +84,17 @@ namespace Pinetime {
       /// earlier measurement is never taken for this one's.
       void ClearEpochReadings() {
         epochReadingCount = 0;
+        lastEpochWindowSerial = 0;
       }
 
-      /// A settled reading arrives every half second (Ppg::overlapWindow samples at Ppg::deltaTms),
-      /// so this holds the longest measurement an epoch runs, SystemTask::heartRateMaxMeasurePeriod,
-      /// with room to spare. Readings past it are dropped, which leaves the median of the first
-      /// minute, still a fair answer.
-      static constexpr uint8_t epochReadingCapacity = 128;
-      /// Ten seconds of settled readings at least, so a reading that settled at the last moment
-      /// cannot pass on a handful of samples that never had the chance to disagree.
-      static constexpr uint8_t epochMinReadings = 20;
+      /// Independent full windows arrive every 6.5 seconds with the current 64-sample window and
+      /// 5-sample slide. Sixteen hold the longest measurement an epoch runs,
+      /// SystemTask::heartRateMaxMeasurePeriod of 60 seconds, with room to spare. Readings past it
+      /// are dropped, which leaves the median of the first minute, still a fair answer.
+      static constexpr uint8_t epochReadingCapacity = 16;
+      /// Four independent windows span about 20 seconds and fit the 30-second settle period. At 70%
+      /// agreement, at least three of the four must support the median.
+      static constexpr uint8_t epochMinReadings = 4;
       /// About half a frequency bin of a full window (Ppg::ResolutionBpm(dataLength) is 5): readings
       /// of one steady heart rate fall in it, a heart rate an octave off or a step cadence does not.
       static constexpr uint8_t epochAgreeBpm = 5;
@@ -180,8 +183,10 @@ namespace Pinetime {
       uint8_t heartRate = 0;
       uint8_t uncertainty = 0;
       uint8_t convergedWindowCount = 0;
+      uint32_t lastWindowSerial = 0;
       std::array<uint8_t, epochReadingCapacity> epochReadings {};
       uint8_t epochReadingCount = 0;
+      uint32_t lastEpochWindowSerial = 0;
       uint8_t knownHeartRate = 0;
       uint32_t knownAt = 0;
       bool wearerWatching = true;

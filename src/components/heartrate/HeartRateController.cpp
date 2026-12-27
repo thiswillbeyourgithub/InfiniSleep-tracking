@@ -1,4 +1,5 @@
 #include "components/heartrate/HeartRateController.h"
+#include <components/heartrate/Ppg.h>
 #include <heartratetask/HeartRateTask.h>
 #include <systemtask/SystemTask.h>
 #include <algorithm>
@@ -6,14 +7,31 @@
 
 using namespace Pinetime::Controllers;
 
-void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t /*windowSerial*/) {
+void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t windowSerial) {
+  if (windowSerial < lastWindowSerial) {
+    return;
+  }
+  const bool newWindow = windowSerial > lastWindowSerial;
+  if (newWindow) {
+    lastWindowSerial = windowSerial;
+  }
+
   // Stopped means nobody has a measurement running, so this sample belongs to one that has already
   // ended: the heart rate task reads the sensor on its own schedule and can finish a cycle after
   // Stop() has been called but before it has taken the message off its queue. Letting that through
   // puts the state back to Running behind the back of whoever stopped it, which leaves a watch face
   // showing the reading for hours and, worse, leaves anything asking the controller who owns the
-  // sensor with a permanently wrong answer.
+  // sensor with a permanently wrong answer. Advancing the serial floor above still prevents this
+  // late window from being delivered again after a subsequent Start().
   if (state == States::Stopped) {
+    return;
+  }
+
+  const bool settled = newState == States::Running && heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty;
+  // A repeated settled delivery is not new evidence and cannot replace the value its serial brought.
+  // A rejection or coarse estimate with the same serial still matters: an ambient reset can happen
+  // between two full windows without advancing the PPG serial.
+  if (!newWindow && settled) {
     return;
   }
 
@@ -26,19 +44,20 @@ void HeartRateController::Update(HeartRateController::States newState, uint8_t h
     }
   }
 
-  const bool settled = newState == States::Running && heartRate > 0 && uncertainty > 0 && uncertainty <= convergedUncertainty;
   if (settled) {
-    if (convergedWindowCount < convergedWindowsRequired) {
+    if (newWindow && convergedWindowCount < convergedWindowsRequired) {
       convergedWindowCount++;
     }
   } else {
     convergedWindowCount = 0;
   }
 
-  // Epoch evidence keeps every settled full window; IsConverged() is the stricter public decision
-  // for manual logging.
-  if (settled && epochReadingCount < epochReadingCapacity) {
+  // Consecutive full windows share 59 of 64 samples. Append only windows whose serials are far
+  // enough apart to share none, so the agreement vote counts acquisitions rather than deliveries.
+  if (settled && newWindow && epochReadingCount < epochReadingCapacity &&
+      (epochReadingCount == 0 || windowSerial - lastEpochWindowSerial >= Ppg::independentWindowStride)) {
     epochReadings[epochReadingCount++] = heartRate;
+    lastEpochWindowSerial = windowSerial;
   }
 }
 

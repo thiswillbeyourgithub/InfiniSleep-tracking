@@ -8,9 +8,11 @@
 // the readings of its whole window agree on, and whether they agree is a matter of the order and
 // the values updates arrive with, which a wrist cannot reproduce on demand and a test can.
 
+#include <cmath>
 #include <cstdio>
 #include <initializer_list>
 #include "components/heartrate/HeartRateController.h"
+#include "components/heartrate/Ppg.h"
 #include "components/ble/HeartRateService.h"
 #include "heartratetask/HeartRateTask.h"
 
@@ -42,14 +44,19 @@ namespace {
       controller.Start();
     }
 
-    void Update(States newState, uint8_t bpm, uint8_t uncertainty) {
-      controller.Update(newState, bpm, uncertainty, nextWindowSerial++);
+    void UpdateAt(States newState, uint8_t bpm, uint8_t uncertainty, uint32_t windowSerial) {
+      controller.Update(newState, bpm, uncertainty, windowSerial);
     }
 
-    // `count` settled readings, one per full window as the task publishes them.
+    void Update(States newState, uint8_t bpm, uint8_t uncertainty) {
+      UpdateAt(newState, bpm, uncertainty, nextWindowSerial++);
+    }
+
+    // `count` settled readings whose full windows share no samples with their neighbours.
     void Settled(uint8_t bpm, int count) {
       for (int idx = 0; idx < count; idx++) {
-        Update(States::Running, bpm, 5);
+        UpdateAt(States::Running, bpm, 5, nextWindowSerial);
+        nextWindowSerial += Ppg::independentWindowStride;
       }
     }
 
@@ -81,6 +88,30 @@ int main() {
     // A rejected window does the same.
     f.Update(States::NotEnoughData, 0, 0);
     CHECK(!f.controller.IsConverged());
+  }
+
+  printf("Only a new window serial extends convergence\n");
+  {
+    Fixture f;
+    f.UpdateAt(States::Running, 64, 5, 1);
+    f.UpdateAt(States::Running, 64, 5, 1);
+    f.UpdateAt(States::Running, 64, 5, 1);
+    CHECK(!f.controller.IsConverged());
+    f.UpdateAt(States::Running, 64, 5, 2);
+    CHECK(!f.controller.IsConverged());
+    f.UpdateAt(States::Running, 64, 5, 3);
+    CHECK(f.controller.IsConverged());
+    // A repeated delivery cannot replace the value behind an already converged serial.
+    f.UpdateAt(States::Running, 120, 5, 3);
+    CHECK(f.controller.HeartRate() == 64);
+    CHECK(f.controller.IsConverged());
+    // The same serial can still report that its acquisition was rejected or reset.
+    f.UpdateAt(States::NotEnoughData, 0, 0, 3);
+    CHECK(f.controller.HeartRate() == 0);
+    CHECK(!f.controller.IsConverged());
+    // Nor can an older window arrive late and overwrite a newer one.
+    f.UpdateAt(States::Running, 80, 5, 2);
+    CHECK(f.controller.HeartRate() == 0);
   }
 
   printf("Start and Stop update the state even before a task is attached\n");
@@ -134,12 +165,25 @@ int main() {
     CHECK(f.controller.EpochReading() == 63);
   }
 
+  printf("Twenty overlapping updates are not twenty independent readings\n");
+  {
+    Fixture f;
+    for (int idx = 0; idx < 20; idx++) {
+      f.Update(States::Running, 60, 5);
+    }
+    CHECK(f.controller.IsConverged());
+    CHECK(f.controller.EpochReading() == 0);
+    // Once distinct, non-overlapping windows arrive, the same rate can be accepted.
+    f.Settled(60, enough);
+    CHECK(f.controller.EpochReading() == 60);
+  }
+
   printf("The median, not the last reading\n");
   {
     Fixture f;
     // A heart rate wandering within the bound, the last reading at its edge.
     for (uint8_t bpm : {60, 61, 62, 62, 63, 62, 61, 62, 63, 64}) {
-      f.Settled(bpm, 3);
+      f.Settled(bpm, 1);
     }
     f.Settled(66, 1);
     CHECK(f.controller.EpochReading() == 62);
@@ -232,6 +276,51 @@ int main() {
     // A bad window publishes Running with 0: back to the known reading, not to "?".
     f.Update(States::Running, 0, 0);
     CHECK(f.controller.ShownAt(t + 65 * 60) == (HeartRateController::Shown {54, Freshness::Old}));
+  }
+
+  printf("Real PPG windows produce independent epoch evidence inside the settle period\n");
+  {
+    constexpr float sampleRate = 1000.0f / Ppg::deltaTms;
+    constexpr float pi = 3.14159265358979f;
+    Ppg ppg;
+    HeartRateController controller;
+    controller.ClearEpochReadings();
+    controller.Start();
+    float phase = 0.0f;
+    int firstConvergedSample = -1;
+    int firstEpochSample = -1;
+    int firstEpochBpm = 0;
+    for (int idx = 0; idx < 30 * 1000 / Ppg::deltaTms; idx++) {
+      phase += 2.0f * pi * (72.0f / 60.0f) / sampleRate;
+      const float value = 20000.0f + 200.0f * std::sin(phase) + 50.0f * std::sin(2.0f * phase + 0.7f);
+      const int8_t ambient = ppg.Preprocess(static_cast<uint16_t>(value), 100);
+      if (ambient > 0) {
+        ppg.Reset(true);
+        controller.Update(States::NotEnoughData, 0, 0, ppg.WindowSerial());
+        continue;
+      }
+      const int bpm = ppg.HeartRate();
+      const Ppg::WindowStatus status = ppg.Status();
+      if (status == Ppg::WindowStatus::Valid) {
+        controller.Update(States::Running, bpm, ppg.Uncertainty(), ppg.WindowSerial());
+      } else if (status != Ppg::WindowStatus::NoWindow) {
+        controller.Update(States::NotEnoughData, 0, 0, ppg.WindowSerial());
+      }
+      if (firstConvergedSample < 0 && controller.IsConverged()) {
+        firstConvergedSample = idx;
+      }
+      const int epochBpm = controller.EpochReading();
+      if (firstEpochSample < 0 && epochBpm > 0) {
+        firstEpochSample = idx;
+        firstEpochBpm = epochBpm;
+      }
+    }
+    const float convergedAt = firstConvergedSample < 0 ? -1.0f : (firstConvergedSample + 1) / sampleRate;
+    const float epochAt = firstEpochSample < 0 ? -1.0f : (firstEpochSample + 1) / sampleRate;
+    printf("  72 bpm: converged at %.1f s, four independent windows agree at %.1f s = %d bpm\n", convergedAt, epochAt, firstEpochBpm);
+    CHECK(convergedAt >= 6.0f && convergedAt <= 9.0f);
+    CHECK(epochAt >= 25.0f && epochAt <= 27.0f);
+    CHECK(std::abs(firstEpochBpm - 72) <= 3);
   }
 
   printf("A missing BLE service does not crash a reading\n");

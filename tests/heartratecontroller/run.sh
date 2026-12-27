@@ -5,8 +5,8 @@
 #
 #   tests/heartratecontroller/run.sh
 #
-# HeartRateController.cpp is compiled from src/ unchanged. The heart rate task, the BLE service and
-# the system task it includes are replaced by the stubs next to this script, which come first on the
+# HeartRateController.cpp and Ppg.cpp are compiled from src/ unchanged. The heart rate task, the BLE
+# service and the system task are replaced by the stubs next to this script, which come first on the
 # include path so they win over the real headers.
 
 set -e
@@ -18,7 +18,9 @@ out="${TMPDIR:-/tmp}/test_heart_rate_controller"
 ${CXX:-c++} -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined \
   -I "$here/stubs" \
   -I "$root/src" \
-  "$here/test_heart_rate_controller.cpp" "$root/src/components/heartrate/HeartRateController.cpp" \
+  "$here/test_heart_rate_controller.cpp" \
+  "$root/src/components/heartrate/HeartRateController.cpp" \
+  "$root/src/components/heartrate/Ppg.cpp" \
   -o "$out"
 
 "$out"
