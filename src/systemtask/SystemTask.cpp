@@ -179,6 +179,11 @@ void SystemTask::Work() {
 
   buttonHandler.Init(this);
 
+  // Created before the power interrupt is enabled, so every charging event can restart it. It shares
+  // the periodic timer's callback because both expire into the same measurement in this task.
+  measureBatteryPowerEventTimer =
+    xTimerCreate("measureBatteryPowerEvent", batteryPowerEventSettlePeriod, pdFALSE, this, MeasureBatteryTimerCallback);
+
   // Setup Interrupts
   nrfx_gpiote_in_config_t pinConfig;
   pinConfig.skip_gpio_setup = false;
@@ -426,6 +431,12 @@ void SystemTask::Work() {
         case Messages::OnChargingEvent: {
           const bool wasPowerPresent = batteryController.IsPowerPresent();
           batteryController.ReadPowerState();
+          // Sampling right at the transition can catch the charger voltage still rising or
+          // collapsing. Restart the one-shot timer on every event so a quick plug/unplug pair is
+          // measured from the latest state, without changing the periodic timer's phase.
+          if (measureBatteryPowerEventTimer == nullptr || xTimerReset(measureBatteryPowerEventTimer, 0) != pdPASS) {
+            NRF_LOG_ERROR("[systemtask] Could not schedule the battery power-event measurement");
+          }
           // A watch on its charger is off the wrist, so whatever the sensor is doing there is
           // measuring the desk, and lighting its LED for nothing. Stopped on the plug going in only,
           // not on every event: the charging line flickers once the battery is full, and a

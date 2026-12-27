@@ -146,9 +146,10 @@ namespace Pinetime {
       bool isBleDiscoveryTimerRunning = false;
       uint8_t bleDiscoveryTimer = 0;
       TimerHandle_t measureBatteryTimer;
-      // Initialised, unlike the one above, because BeginActivityEpoch null checks it before
-      // use. It is created partway through Work(), so an uninitialised handle here would pass
-      // that check with garbage during the whole of startup.
+      TimerHandle_t measureBatteryPowerEventTimer = nullptr;
+      // Initialised because BeginActivityEpoch null checks it before use. It is created partway
+      // through Work(), so an uninitialised handle here would pass that check with garbage during
+      // the whole of startup.
       TimerHandle_t heartRateSettleTimer = nullptr;
       uint8_t wakeLocksHeld = 0;
       SystemTaskState state = SystemTaskState::Running;
@@ -311,6 +312,8 @@ namespace Pinetime {
 
       bool stepCounterMustBeReset = false;
       static constexpr TickType_t batteryMeasurementPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
+      /// Let the cell voltage settle after a charger transition before learning from it.
+      static constexpr TickType_t batteryPowerEventSettlePeriod = pdMS_TO_TICKS(5 * 1000);
       /// How long the photoplethysmograph is given before its readings are first judged. A still
       /// wrist settles about seven seconds in, which leaves some forty readings to agree, so most
       /// epochs end here and at a fifteen minute epoch the sensor is on about 3% of the night.
