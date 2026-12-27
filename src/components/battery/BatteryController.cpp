@@ -96,7 +96,12 @@ void Battery::MeasureVoltage() {
   isReading = true;
   SaadcInit();
 
-  nrfx_saadc_sample();
+  // A sample that cannot start has no DONE event to clear isReading. Release the peripheral here
+  // so the next timer tick can retry instead of leaving every later measurement blocked forever.
+  if (nrfx_saadc_sample() != 0) {
+    nrfx_saadc_uninit();
+    isReading = false;
+  }
 }
 
 void Battery::AdcCallbackStatic(nrfx_saadc_evt_t const* event) {
