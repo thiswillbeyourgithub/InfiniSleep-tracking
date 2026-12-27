@@ -11,7 +11,7 @@ namespace Pinetime {
   namespace Controllers {
     class HeartRateController {
     public:
-      enum class States { NotEnoughData, NoTouch, Running, Stopped };
+      enum class States { NotEnoughData, Running, Stopped };
 
       struct UpdateRecord {
         States state;

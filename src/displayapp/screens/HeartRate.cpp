@@ -12,8 +12,6 @@ namespace {
     switch (s) {
       case Pinetime::Controllers::HeartRateController::States::NotEnoughData:
         return "Not enough data,\nplease wait...";
-      case Pinetime::Controllers::HeartRateController::States::NoTouch:
-        return "No touch detected";
       case Pinetime::Controllers::HeartRateController::States::Running:
         return "Measuring...";
       case Pinetime::Controllers::HeartRateController::States::Stopped:
@@ -76,9 +74,8 @@ void HeartRate::Refresh() {
   }
 
   switch (state) {
-    case Controllers::HeartRateController::States::NoTouch:
     case Controllers::HeartRateController::States::NotEnoughData:
-      // case Controllers::HeartRateController::States::Stopped:
+    case Controllers::HeartRateController::States::Stopped:
       lv_label_set_text_static(label_hr, "---");
       break;
     default:

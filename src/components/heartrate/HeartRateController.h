@@ -18,7 +18,7 @@ namespace Pinetime {
   namespace Controllers {
     class HeartRateController {
     public:
-      enum class States { Stopped, NotEnoughData, NoTouch, Running };
+      enum class States { Stopped, NotEnoughData, Running };
 
       HeartRateController();
       void Start();
