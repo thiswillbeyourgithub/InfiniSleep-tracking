@@ -32,8 +32,14 @@ namespace Pinetime {
     public:
       /// Decides the reading taken at `at`, given the one taken after it at `nextAt`, or none if
       /// `next` is 0, then folds the decided reading into the belief, so calls must come in time
-      /// order, one per reading. Returns `reading` unchanged when it is 0.
+      /// order, one per reading. A next reading is evidence only when `nextAt` is later than `at`.
+      /// Returns `reading` unchanged when it is 0, or when `at` predates the last folded reading;
+      /// an out-of-order call leaves the belief untouched.
       uint8_t Resolve(uint8_t reading, uint32_t at, uint8_t next, uint32_t nextAt);
+
+      /// Forgets every folded reading, for example when the newest end of the log is removed.
+      /// The next Resolve() starts again from a uniform belief.
+      void Reset();
 
       /// What a heart can plausibly beat at, so the only answers an octave may fold to.
       static constexpr uint8_t lowestBpm = 30;

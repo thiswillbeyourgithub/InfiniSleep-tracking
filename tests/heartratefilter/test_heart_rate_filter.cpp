@@ -107,11 +107,50 @@ int main() {
     CHECK(filter.Resolve(0, t0, 60, t0 + 5 * minute) == 0);
   }
 
-  printf("a clock set back does not make the gap negative\n");
+  printf("a run of causal octave errors does not teach the filter the wrong octave\n");
   {
     HeartRateFilter filter;
-    filter.Resolve(52, t0, 52, t0 - 10 * minute);
-    CHECK(filter.Resolve(52, t0 - 10 * minute, 104, t0 - 5 * minute) == 52);
+    const uint8_t readings[] = {52, 52, 104, 104, 52};
+    for (size_t i = 0; i < sizeof(readings) / sizeof(readings[0]); i++) {
+      CHECK(filter.Resolve(readings[i], t0 + i * 5 * minute, 0, 0) == 52);
+    }
+  }
+
+  printf("a clock set back is ignored without teaching the filter\n");
+  {
+    HeartRateFilter filter;
+    CHECK(filter.Resolve(52, t0, 52, t0 + 5 * minute) == 52);
+    CHECK(filter.Resolve(104, t0 - minute, 0, 0) == 104);
+    CHECK(filter.Resolve(104, t0 + 5 * minute, 52, t0 + 10 * minute) == 52);
+    CHECK(filter.Resolve(52, t0 + 10 * minute, 0, 0) == 52);
+  }
+
+  printf("reset starts the next reading from a fresh belief\n");
+  {
+    HeartRateFilter filter;
+    filter.Resolve(52, t0, 52, t0 + 5 * minute);
+    filter.Resolve(104, t0 + 5 * minute, 104, t0 + 10 * minute);
+    filter.Reset();
+
+    HeartRateFilter fresh;
+    const uint8_t expected = fresh.Resolve(104, t0 + 10 * minute, 52, t0 + 15 * minute);
+    CHECK(filter.Resolve(104, t0 + 10 * minute, 52, t0 + 15 * minute) == expected);
+    const uint8_t expectedLast = fresh.Resolve(52, t0 + 15 * minute, 0, 0);
+    CHECK(filter.Resolve(52, t0 + 15 * minute, 0, 0) == expectedLast);
+  }
+
+  printf("a next reading that is not later is not used as evidence\n");
+  {
+    HeartRateFilter filter;
+    filter.Resolve(52, t0, 52, t0 + 5 * minute);
+    filter.Resolve(52, t0 + 5 * minute, 104, t0 + 10 * minute);
+    CHECK(filter.Resolve(104, t0 + 10 * minute, 100, t0 + 10 * minute) == 52);
+  }
+  {
+    HeartRateFilter filter;
+    filter.Resolve(52, t0, 52, t0 + 5 * minute);
+    filter.Resolve(52, t0 + 5 * minute, 104, t0 + 10 * minute);
+    CHECK(filter.Resolve(104, t0 + 10 * minute, 100, t0 + 9 * minute) == 52);
   }
 
   if (failures != 0) {

@@ -88,8 +88,17 @@ void HeartRateFilter::Predict(const float* from, float* to, uint32_t seconds) {
   }
 }
 
+void HeartRateFilter::Reset() {
+  // Both arrays are completely overwritten by the next Resolve(), so only the state matters.
+  beliefAt = 0;
+  empty = true;
+}
+
 uint8_t HeartRateFilter::Resolve(uint8_t reading, uint32_t at, uint8_t next, uint32_t nextAt) {
   if (reading == 0) {
+    return reading;
+  }
+  if (!empty && at < beliefAt) {
     return reading;
   }
 
@@ -99,7 +108,7 @@ uint8_t HeartRateFilter::Resolve(uint8_t reading, uint32_t at, uint8_t next, uin
       scratch[bin] = 1.0f / bins;
     }
   } else {
-    Predict(belief, scratch, at > beliefAt ? at - beliefAt : 0);
+    Predict(belief, scratch, at - beliefAt);
   }
   float total = 0.0f;
   for (uint8_t bin = 0; bin < bins; bin++) {
@@ -112,18 +121,15 @@ uint8_t HeartRateFilter::Resolve(uint8_t reading, uint32_t at, uint8_t next, uin
       belief[bin] /= total;
     }
   }
-  beliefAt = at;
-  empty = false;
-
   // Backward, one step: how well each heart rate now explains the next reading, once carried to it.
-  // Left out when there is none, which makes the decision below a causal one.
-  const bool lookAhead = next != 0;
+  // Left out when there is none or its timestamp is not later, which makes the decision causal.
+  const bool lookAhead = next != 0 && nextAt > at;
   if (lookAhead) {
     for (uint8_t bin = 0; bin < bins; bin++) {
       scratch[bin] = Likelihood(next, BinBpm(bin));
     }
   }
-  const Transition transition(lookAhead && nextAt > at ? nextAt - at : 0);
+  const Transition transition(lookAhead ? nextAt - at : 0);
   float nextTotal = 0.0f;
   if (lookAhead) {
     for (uint8_t bin = 0; bin < bins; bin++) {
@@ -156,5 +162,22 @@ uint8_t HeartRateFilter::Resolve(uint8_t reading, uint32_t at, uint8_t next, uin
       chosen = i;
     }
   }
-  return static_cast<uint8_t>(candidates[chosen]);
+  const uint8_t decided = static_cast<uint8_t>(candidates[chosen]);
+
+  // Fold the answer, not the raw reading. The raw posterior and the decided posterior have the
+  // same predicted prior, so their likelihood ratio converts one into the other without another
+  // grid array. The unrelated term keeps both likelihoods nonzero.
+  float decidedTotal = 0.0f;
+  for (uint8_t bin = 0; bin < bins; bin++) {
+    belief[bin] *= Likelihood(decided, BinBpm(bin)) / Likelihood(reading, BinBpm(bin));
+    decidedTotal += belief[bin];
+  }
+  if (decidedTotal > 0.0f) {
+    for (uint8_t bin = 0; bin < bins; bin++) {
+      belief[bin] /= decidedTotal;
+    }
+  }
+  beliefAt = at;
+  empty = false;
+  return decided;
 }
