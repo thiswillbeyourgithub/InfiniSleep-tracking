@@ -20,6 +20,8 @@ namespace Pinetime {
 
       void SubscribeNotification(uint16_t attributeHandle);
       void UnsubscribeNotification(uint16_t attributeHandle);
+      /// Drops the subscription without needing an attribute handle when a connection goes away.
+      void ClearSubscription();
 
       static constexpr uint16_t heartRateServiceId {0x180D};
       static constexpr ble_uuid16_t heartRateServiceUuid {.u {.type = BLE_UUID_TYPE_16}, .value = heartRateServiceId};

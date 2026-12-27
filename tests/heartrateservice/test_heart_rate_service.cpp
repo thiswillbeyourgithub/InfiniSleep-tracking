@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "components/ble/HeartRateService.h"
 #include "components/ble/NimbleController.h"
@@ -198,6 +199,83 @@ namespace {
     CHECK(f.controller.heartRateCalls == 0);
     CHECK(TestBle::appendCalls == 0);
   }
+
+  void NotificationChecksConnectionBeforeAllocation() {
+    std::printf("a notification checks the connection before allocating an mbuf\n");
+    Fixture f;
+    f.service.SubscribeNotification(TestBle::characteristicHandle);
+
+    for (uint16_t connectionHandle : {uint16_t {0}, BLE_HS_CONN_HANDLE_NONE}) {
+      TestBle::Reset();
+      TestLog::InfoCalls() = 0;
+      f.nimble.connectionHandle = connectionHandle;
+      f.service.OnNewHeartRateValue(72);
+
+      CHECK(TestBle::allocationCalls == 0);
+      CHECK(TestBle::notifyCalls == 0);
+      CHECK(TestBle::LiveAllocations() == 0);
+    }
+  }
+
+  void NotificationHandlesAllocationFailure() {
+    std::printf("a notification does not call NimBLE when mbuf allocation fails\n");
+    Fixture f;
+    f.service.SubscribeNotification(TestBle::characteristicHandle);
+    TestBle::failAllocation = true;
+
+    f.service.OnNewHeartRateValue(72);
+
+    CHECK(TestBle::allocationCalls == 1);
+    CHECK(TestBle::notifyCalls == 0);
+    CHECK(TestBle::LiveAllocations() == 0);
+    CHECK(TestLog::InfoCalls() == 1);
+  }
+
+  void NotificationConsumesMbufOnSuccessAndFailure() {
+    std::printf("a notification consumes its mbuf exactly once on success and failure\n");
+    Fixture f;
+    f.service.SubscribeNotification(TestBle::characteristicHandle);
+
+    for (int notifyResult : {0, 2}) {
+      TestBle::Reset();
+      TestLog::InfoCalls() = 0;
+      TestBle::notifyResult = notifyResult;
+      f.nimble.connectionHandle = 7;
+      f.service.OnNewHeartRateValue(72);
+
+      CHECK(TestBle::allocationCalls == 1);
+      CHECK(TestBle::notifyCalls == 1);
+      CHECK(TestBle::LiveAllocations() == 0);
+      CHECK(TestBle::freeCalls == 0);
+      CHECK(TestBle::lastConnectionHandle == 7);
+      CHECK(TestBle::lastAttributeHandle == TestBle::characteristicHandle);
+      CHECK(TestBle::lastNotification[0] == 0);
+      CHECK(TestBle::lastNotification[1] == 72);
+      CHECK(TestLog::InfoCalls() == (notifyResult == 0 ? 0 : 1));
+    }
+  }
+
+  void NotificationRequiresSubscription() {
+    std::printf("a notification still requires a subscription\n");
+    Fixture f;
+
+    f.service.OnNewHeartRateValue(72);
+
+    CHECK(TestBle::allocationCalls == 0);
+    CHECK(TestBle::notifyCalls == 0);
+  }
+
+  void ClearSubscriptionNeedsNoAttributeHandle() {
+    std::printf("connection cleanup can clear the subscription without an attribute handle\n");
+    Fixture f;
+    f.service.SubscribeNotification(TestBle::characteristicHandle);
+
+    f.service.ClearSubscription();
+    f.service.OnNewHeartRateValue(72);
+
+    CHECK(TestBle::allocationCalls == 0);
+    CHECK(TestBle::notifyCalls == 0);
+  }
 }
 
 int main() {
@@ -205,6 +283,11 @@ int main() {
   ReadReturnsOneLiveSnapshot();
   ReadPreservesAppendErrorMapping();
   ReadIgnoresAnotherAttribute();
+  NotificationChecksConnectionBeforeAllocation();
+  NotificationHandlesAllocationFailure();
+  NotificationConsumesMbufOnSuccessAndFailure();
+  NotificationRequiresSubscription();
+  ClearSubscriptionNeedsNoAttributeHandle();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

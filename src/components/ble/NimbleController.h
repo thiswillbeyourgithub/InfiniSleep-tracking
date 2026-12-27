@@ -93,6 +93,7 @@ namespace Pinetime {
 
     private:
       void ClearPairingKey();
+      void ResetConnectionServices();
       void PersistBond(const ble_addr_t& peerAddr);
       void RestoreBond();
       void ScheduleBondPersist(const struct ble_gap_conn_desc& desc);

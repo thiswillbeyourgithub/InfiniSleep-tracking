@@ -205,6 +205,14 @@ void NimbleController::StartAdvertising() {
   ASSERT(rc == 0);
 }
 
+void NimbleController::ResetConnectionServices() {
+  currentTimeClient.Reset();
+  alertNotificationClient.Reset();
+  // A disconnect does not guarantee a SUBSCRIBE TERM event for every characteristic. Subscription
+  // flags belong to the old connection and must not leak into the next one.
+  heartRateService.ClearSubscription();
+}
+
 int NimbleController::OnGAPEvent(ble_gap_event* event) {
   switch (event->type) {
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -223,8 +231,7 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       if (event->connect.status != 0) {
         /* Connection failed; resume advertising. */
         ClearPairingKey();
-        currentTimeClient.Reset();
-        alertNotificationClient.Reset();
+        ResetConnectionServices();
         connectionHandle = BLE_HS_CONN_HANDLE_NONE;
         bleController.Disconnect();
         fastAdvCount = 0;
@@ -247,8 +254,7 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
         ScheduleBondPersist(event->disconnect.conn);
       }
 
-      currentTimeClient.Reset();
-      alertNotificationClient.Reset();
+      ResetConnectionServices();
       connectionHandle = BLE_HS_CONN_HANDLE_NONE;
       if (bleController.IsConnected()) {
         bleController.Disconnect();

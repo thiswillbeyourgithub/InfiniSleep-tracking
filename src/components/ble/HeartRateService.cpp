@@ -64,16 +64,24 @@ void HeartRateService::OnNewHeartRateValue(uint8_t heartRateValue) {
   if (!heartRateMeasurementNotificationEnable)
     return;
 
-  uint8_t buffer[2] = {0, heartRateValue}; // [0] = flags, [1] = hr value
-  auto* om = ble_hs_mbuf_from_flat(buffer, 2);
-
   uint16_t connectionHandle = nimble.connHandle();
 
   if (connectionHandle == 0 || connectionHandle == BLE_HS_CONN_HANDLE_NONE) {
     return;
   }
 
-  ble_gattc_notify_custom(connectionHandle, heartRateMeasurementHandle, om);
+  uint8_t buffer[2] = {0, heartRateValue}; // [0] = flags, [1] = hr value
+  auto* om = ble_hs_mbuf_from_flat(buffer, 2);
+  if (om == nullptr) {
+    NRF_LOG_INFO("HEARTRATE : notification mbuf allocation failed");
+    return;
+  }
+
+  // NimBLE consumes om regardless of the result, so this must not free it after the call.
+  int res = ble_gattc_notify_custom(connectionHandle, heartRateMeasurementHandle, om);
+  if (res != 0) {
+    NRF_LOG_INFO("HEARTRATE : notification failed = %d", res);
+  }
 }
 
 void HeartRateService::SubscribeNotification(uint16_t attributeHandle) {
@@ -83,5 +91,9 @@ void HeartRateService::SubscribeNotification(uint16_t attributeHandle) {
 
 void HeartRateService::UnsubscribeNotification(uint16_t attributeHandle) {
   if (attributeHandle == heartRateMeasurementHandle)
-    heartRateMeasurementNotificationEnable = false;
+    ClearSubscription();
+}
+
+void HeartRateService::ClearSubscription() {
+  heartRateMeasurementNotificationEnable = false;
 }
