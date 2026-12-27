@@ -85,6 +85,10 @@ namespace Pinetime {
       static constexpr nrf_saadc_input_t batteryVoltageAdcInput = NRF_SAADC_INPUT_AIN7;
       uint16_t voltage = 0;
       uint8_t percentRemaining = 0;
+      /// Higher discharging readings required before reversing the downward ratchet. Equal readings
+      /// and power transitions restart the count, while a lower reading is still published at once.
+      static constexpr uint8_t recoverySamplesRequired = 3;
+      uint8_t recoverySampleCount = 0;
 
       bool isFull = false;
       bool isCharging = false;

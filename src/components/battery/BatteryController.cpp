@@ -45,6 +45,7 @@ void Battery::OnPowerChanged() {
   // At most two writes a charge: after plug-in when the discharge taught the curve something,
   // after unplug when the charge moved the termination.
   taskENTER_CRITICAL();
+  recoverySampleCount = 0;
   if (isPowerPresent) {
     dirty = learnedCurve.EndDischarge() || dirty;
   } else {
@@ -173,8 +174,29 @@ void Battery::SaadcEventHandler(nrfx_saadc_evt_t const* p_event) {
                             isCharging ? uint8_t {99} : uint8_t {100});
     }
 
-    if ((isPowerPresent && newPercent > percentRemaining) || (!isPowerPresent && newPercent < percentRemaining) || firstMeasurement) {
+    // A discharge drop is real information and stays immediate. A single higher reading can be
+    // noise or a brief recovery, so require three consecutive higher computations before moving
+    // back up. Equal readings break the run. Powered increases remain immediate because charging
+    // is expected to raise the level.
+    bool updatePercent = firstMeasurement;
+    if (!firstMeasurement) {
+      if (isPowerPresent) {
+        updatePercent = newPercent > percentRemaining;
+        recoverySampleCount = 0;
+      } else if (newPercent < percentRemaining) {
+        updatePercent = true;
+        recoverySampleCount = 0;
+      } else if (newPercent > percentRemaining) {
+        recoverySampleCount++;
+        updatePercent = recoverySampleCount >= recoverySamplesRequired;
+      } else {
+        recoverySampleCount = 0;
+      }
+    }
+
+    if (updatePercent) {
       firstMeasurement = false;
+      recoverySampleCount = 0;
       percentRemaining = newPercent;
       systemTask->PushMessage(System::Messages::BatteryPercentageUpdated);
     }
