@@ -17,6 +17,13 @@ namespace Pinetime {
       int8_t Preprocess(uint16_t hrs, uint32_t als);
       int HeartRate();
 
+      /// What the latest HeartRate() call actually produced. NoWindow means that no new estimate was
+      /// due, so the caller must keep its previous publication. Every other status is new evidence.
+      enum class WindowStatus : uint8_t { NoWindow, Valid, Invalid, Artifact, HeldBack };
+      WindowStatus Status() const {
+        return windowStatus;
+      }
+
       /// Half width in bpm of the spread of the readings behind the last heart rate returned, or 0
       /// when there is no reading.
       ///
@@ -56,9 +63,9 @@ namespace Pinetime {
       // Number of samples before each analysis
       // 0.5 second update rate at 10Hz
       static constexpr uint16_t overlapWindow = 5;
-      // Maximum number of spectrum running averages
-      // Note: actual number of spectra averaged = spectralAvgMax + 1
-      static constexpr uint16_t spectralAvgMax = 2;
+      // Number of recent full-window spectra in the running average. The history is finite: once
+      // these windows have been replaced, a spectrum from an earlier signal cannot survive.
+      static constexpr uint16_t spectralAverageLength = 20;
       // Multiple Peaks above this threshold (% of max) are rejected
       static constexpr float peakDetectionThreshold = 0.6f;
       // A local maximum at half the frequency of the strongest peak, at least this fraction of it,
@@ -115,19 +122,23 @@ namespace Pinetime {
       std::array<float, dataLength> vReal;
       // Stores Imaginary numbers from FFT
       std::array<float, dataLength> vImag;
-      // Stores power spectrum calculated from FFT real and imag values
-      std::array<float, (spectrumLength)> spectrum;
-      // Stores each new HR value (Hz). Non zero values are averaged for HR output
+      // Stores the magnitude spectrum calculated from FFT real and imag values
+      std::array<float, spectrumLength> spectrum;
+      // The finite history behind spectrum. Raw artifact rejects never enter it, and every spectrum
+      // ages out after spectralAverageLength newer windows.
+      std::array<std::array<float, spectrumLength>, spectralAverageLength> spectralHistory {};
+      // Stores each new valid HR value (Hz), averaged for HR output.
       std::array<float, 20> dataAverage;
 
       uint16_t avgIndex = 0;
       uint16_t spectralAvgCount = 0;
+      uint16_t spectralAvgIndex = 0;
       float lastPeakLocation = 0.0f;
       uint32_t alsThreshold = UINT32_MAX;
       uint32_t alsValue = 0;
       uint16_t dataIndex = 0;
-      float peakLocation;
       bool resetSpectralAvg = true;
+      WindowStatus windowStatus = WindowStatus::NoWindow;
       uint8_t uncertainty = 0;
       // Spread (Hz) between the highest and the lowest reading behind the last average
       float hrSpread = 0.0f;
@@ -139,12 +150,15 @@ namespace Pinetime {
 
       bool HasMotionArtifact() const;
       void UpdateAlsThreshold();
+      void ResetSpectralAverage();
+      void ResetHeartRateAverage(bool preserveReference = false);
+      int InvalidWindow();
       int ProcessHeartRate(bool init);
       int EarlyHeartRate();
       void ComputeSpectrum(uint16_t length);
-      float PeakFrequency(float maxWidth);
+      float PeakFrequency(const float* values, float maxWidth);
       float HeartRateAverage(float hr);
-      void SpectrumAverage(const float* data, float* spectrum, int length, bool reset);
+      void SpectrumAverage(const float* data, bool reset);
     };
   }
 }

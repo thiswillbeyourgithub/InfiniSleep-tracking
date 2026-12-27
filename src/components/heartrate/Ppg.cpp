@@ -23,7 +23,7 @@ namespace {
     return (pointY0 * (1 - mu) + pointY1 * mu);
   }
 
-  float PeakSearch(float* xVals, float* yVals, float threshold, float& width, float start, float end, int length) {
+  float PeakSearch(const float* xVals, const float* yVals, float threshold, float& width, float start, float end, int length) {
     int peaks = 0;
     bool enabled = false;
     float minBin = 0.0f;
@@ -58,11 +58,11 @@ namespace {
     return peakCenter;
   }
 
-  float SpectrumMean(const std::array<float, Ppg::spectrumLength>& signal, int start, int end) {
+  float SpectrumMean(const float* signal, int start, int end) {
     int total = 0;
     float mean = 0.0f;
     for (int idx = start; idx < end; idx++) {
-      mean += signal.at(idx);
+      mean += signal[idx];
       total++;
     }
     if (total > 0) {
@@ -71,7 +71,7 @@ namespace {
     return mean;
   }
 
-  float SignalToNoise(const std::array<float, Ppg::spectrumLength>& signal, int start, int end, float max) {
+  float SignalToNoise(const float* signal, int start, int end, float max) {
     float mean = SpectrumMean(signal, start, end);
     return max / mean;
   }
@@ -101,10 +101,10 @@ namespace {
     }
   }
 
-  int SpectrumArgMax(const std::array<float, Ppg::spectrumLength>& data, int start, int end) {
+  int SpectrumArgMax(const float* data, int start, int end) {
     int argMax = start;
     for (int idx = start; idx < end; idx++) {
-      if (data.at(idx) > data.at(argMax)) {
+      if (data[idx] > data[argMax]) {
         argMax = idx;
       }
     }
@@ -113,11 +113,11 @@ namespace {
 
   // Height of the highest local maximum within a bin of `center`, or 0 when there is none. Used to
   // look for the harmonic partner of the strongest peak, half or twice its frequency.
-  float PeakNear(const std::array<float, Ppg::spectrumLength>& data, int center) {
+  float PeakNear(const float* data, int center) {
     float peak = 0.0f;
     for (int idx = std::max(center - 1, 1); idx <= center + 1 && idx < Ppg::spectrumLength - 1; idx++) {
-      if (data.at(idx) > data.at(idx - 1) && data.at(idx) >= data.at(idx + 1) && data.at(idx) > peak) {
-        peak = data.at(idx);
+      if (data[idx] > data[idx - 1] && data[idx] >= data[idx + 1] && data[idx] > peak) {
+        peak = data[idx];
       }
     }
     return peak;
@@ -186,6 +186,7 @@ void Ppg::UpdateAlsThreshold() {
 }
 
 int Ppg::HeartRate() {
+  windowStatus = WindowStatus::NoWindow;
   if (dataIndex < dataLength) {
     // Not a full window yet. As soon as half of one is in, estimate from that, so the wearer is
     // shown a number a few seconds in rather than waiting out the whole window. Once per
@@ -195,10 +196,15 @@ int Ppg::HeartRate() {
       return 0;
     }
     earlyEstimateTaken = true;
-    return EarlyHeartRate();
+    const int hr = EarlyHeartRate();
+    windowStatus = hr > 0 ? WindowStatus::Valid : WindowStatus::Invalid;
+    return hr;
   }
-  int hr = ProcessHeartRate(resetSpectralAvg);
+  // Clear the old request before processing, so a reset requested while this window is handled
+  // survives until the next one instead of being overwritten here.
+  const bool init = resetSpectralAvg;
   resetSpectralAvg = false;
+  int hr = ProcessHeartRate(init);
   // Make room for overlapWindow number of new samples
   for (int idx = 0; idx < dataLength - overlapWindow; idx++) {
     dataHRS[idx] = dataHRS[idx + overlapWindow];
@@ -214,19 +220,42 @@ void Ppg::Reset(bool resetDaqBuffer) {
     // does not: they have already been through one.
     earlyEstimateTaken = false;
   }
-  avgIndex = 0;
-  dataAverage.fill(0.0f);
-  lastPeakLocation = 0.0f;
+  ResetSpectralAverage();
+  ResetHeartRateAverage();
   alsThreshold = UINT32_MAX;
   alsValue = 0;
   resetSpectralAvg = true;
-  spectrum.fill(0.0f);
-  uncertainty = 0;
-  hrSpread = 0.0f;
-  octaveJumps = 0;
+  windowStatus = WindowStatus::NoWindow;
 }
 
-// Turns the oldest `length` samples of the acquisition buffer into a power spectrum, left in vReal.
+void Ppg::ResetSpectralAverage() {
+  spectralAvgCount = 0;
+  spectralAvgIndex = 0;
+  spectrum.fill(0.0f);
+}
+
+void Ppg::ResetHeartRateAverage(bool preserveReference) {
+  avgIndex = 0;
+  dataAverage.fill(0.0f);
+  if (!preserveReference) {
+    lastPeakLocation = 0.0f;
+    octaveJumps = 0;
+  }
+  uncertainty = 0;
+  hrSpread = 0.0f;
+}
+
+int Ppg::InvalidWindow() {
+  // A bad window is not evidence for the old reading. Do not average the positive survivors of the
+  // previous one and publish them again as fresh confirmation. Keep the last peak only as a reference
+  // for rejecting a transient octave jump when a valid window returns; it is not itself published here.
+  ResetHeartRateAverage(true);
+  UpdateAlsThreshold();
+  windowStatus = WindowStatus::Invalid;
+  return 0;
+}
+
+// Turns the oldest `length` samples of the acquisition buffer into a magnitude spectrum, left in vReal.
 //
 // A window shorter than dataLength is zero padded to it, so the bin spacing does not change and the
 // region of interest and the peak search stay valid. What the missing samples cost is resolution:
@@ -238,7 +267,7 @@ void Ppg::ComputeSpectrum(uint16_t length) {
   ApplyHanning(vReal, length);
   std::fill(vReal.begin() + length, vReal.end(), 0.0f);
   vImag.fill(0.0f);
-  // Compute in place power spectrum
+  // Compute the FFT in place, then leave its magnitude in vReal.
   ArduinoFFT<float> FFT = ArduinoFFT<float>(vReal.data(), vImag.data(), dataLength, sampleFreq);
   FFT.compute(FFTDirection::Forward);
   FFT.complexToMagnitude();
@@ -246,13 +275,13 @@ void Ppg::ComputeSpectrum(uint16_t length) {
 
 // Locates the heart rate in the current spectrum. Returns its frequency (Hz), or 0 when the
 // spectrum holds no single clean peak inside the plausible range. Clobbers vImag.
-float Ppg::PeakFrequency(float maxWidth) {
+float Ppg::PeakFrequency(const float* values, float maxWidth) {
   float location = 0.0f;
   float peakWidth = 0.0f;
-  const int top = SpectrumArgMax(spectrum, hrROIbegin, hrROIend);
-  float max = spectrum.at(top);
-  float signalToNoiseRatio = SignalToNoise(spectrum, hrROIbegin, hrROIend, max);
-  if (signalToNoiseRatio > signalToNoiseThreshold && spectrum.at(0) < dcThreshold * max) {
+  const int top = SpectrumArgMax(values, hrROIbegin, hrROIend);
+  float max = values[top];
+  float signalToNoiseRatio = SignalToNoise(values, hrROIbegin, hrROIend, max);
+  if (signalToNoiseRatio > signalToNoiseThreshold && values[0] < dcThreshold * max) {
     // A pulse is not a sine, so its spectrum carries a second harmonic at twice the heart rate, and
     // Detrend differentiates, which weighs every bin by its frequency: a harmonic half the height
     // of the fundamental in the raw signal comes out level with it. Left to the peak search, the two
@@ -260,11 +289,11 @@ float Ppg::PeakFrequency(float maxWidth) {
     // is reported doubled. So the search ends below the harmonic. When a real peak sits at half the
     // frequency of the strongest one, the strongest is the harmonic and the lower one the heart rate.
     float searchEnd = static_cast<float>(hrROIend);
-    const float fundamental = top >= 2 * hrROIbegin ? PeakNear(spectrum, (top + 1) / 2) : 0.0f;
+    const float fundamental = top >= 2 * hrROIbegin ? PeakNear(values, (top + 1) / 2) : 0.0f;
     if (fundamental >= harmonicThreshold * max) {
       max = fundamental;
       searchEnd = 0.75f * static_cast<float>(top);
-    } else if (PeakNear(spectrum, 2 * top) > 0.0f) {
+    } else if (PeakNear(values, 2 * top) > 0.0f) {
       searchEnd = std::min(searchEnd, 1.5f * static_cast<float>(top));
     }
     // Reuse VImag for interpolation x values passed to PeakSearch
@@ -272,7 +301,7 @@ float Ppg::PeakFrequency(float maxWidth) {
       vImag[idx] = idx;
     }
     location = PeakSearch(vImag.data(),
-                          spectrum.data(),
+                          values,
                           peakDetectionThreshold * max,
                           peakWidth,
                           static_cast<float>(hrROIbegin),
@@ -303,7 +332,7 @@ int Ppg::EarlyHeartRate() {
   // replaces it rather than averaging itself with it.
   resetSpectralAvg = true;
   // Half the samples spread the peak over twice the bins, which the width limit has to allow for.
-  const float location = PeakFrequency(maxPeakWidth * static_cast<float>(dataLength) / static_cast<float>(earlyDataLength));
+  const float location = PeakFrequency(spectrum.data(), maxPeakWidth * static_cast<float>(dataLength) / static_cast<float>(earlyDataLength));
   // Arm ambient light rejection now rather than seconds from now, when the full window lands.
   UpdateAlsThreshold();
   if (location == 0.0f) {
@@ -313,27 +342,36 @@ int Ppg::EarlyHeartRate() {
   return static_cast<int>((location * 60.0f) + 0.5f);
 }
 
-// Pass init == true to reset spectral averaging.
-// Returns -1 (Reset Acquisition), 0 (Unable to obtain HR) or HR (BPM).
+// Pass init == true to reset spectral averaging. Status() says whether the return value is new
+// evidence, an invalid window, or a valid window held back for confirmation.
 int Ppg::ProcessHeartRate(bool init) {
   ComputeSpectrum(dataLength);
-  SpectrumAverage(vReal.data(), spectrum.data(), spectrum.size(), init);
-  // A rejected window counts as a bad one, so it restarts the spectral average and ages out of the
-  // heart rate average like any other, and is not published (see the end).
+  // Movement rejected on the raw samples never enters the spectral history.
   const bool artifact = artifactRejection && HasMotionArtifact();
-  peakLocation = artifact ? 0.0f : PeakFrequency(maxPeakWidth);
-  // Reset spectral averaging if bad reading
-  if (peakLocation == 0.0f) {
-    resetSpectralAvg = true;
+  if (artifact) {
+    const int result = InvalidWindow();
+    windowStatus = WindowStatus::Artifact;
+    return result;
   }
-  // Set the ambient light threshold and return HR in BPM
+
+  const float currentLocation = PeakFrequency(vReal.data(), maxPeakWidth);
+  SpectrumAverage(vReal.data(), init);
+  // The current window can veto the historical average: otherwise old spectra keep publishing a
+  // pulse after the signal has disappeared. The finite history still ages every old spectrum out.
+  if (currentLocation == 0.0f) {
+    return InvalidWindow();
+  }
+  float location = PeakFrequency(spectrum.data(), maxPeakWidth);
+  if (location == 0.0f) {
+    return InvalidWindow();
+  }
   UpdateAlsThreshold();
   // A window an octave away from the reading is held back until enough of them in a row say the
   // reading is the one that is wrong. Averaged in straight away, a few of them would drag the
   // reading to a value in between that is neither.
   bool heldBack = false;
-  if (peakLocation > 0.0f && lastPeakLocation > 0.0f) {
-    const float ratio = peakLocation / lastPeakLocation;
+  if (lastPeakLocation > 0.0f) {
+    const float ratio = location / lastPeakLocation;
     if ((ratio > 1.7f && ratio < 2.3f) || (ratio > 1.0f / 2.3f && ratio < 1.0f / 1.7f)) {
       octaveJumps++;
       heldBack = octaveJumps < octaveJumpWindows;
@@ -346,27 +384,20 @@ int Ppg::ProcessHeartRate(bool init) {
       octaveJumps = 0;
     }
   }
-  // Get current average HR. If HR reduced to zero, return -1 (reset) else HR
-  peakLocation = heldBack ? lastPeakLocation : HeartRateAverage(peakLocation);
-  int rtn = -1;
-  if (peakLocation == 0.0f && lastPeakLocation > 0.0f) {
-    lastPeakLocation = 0.0f;
-  } else {
-    lastPeakLocation = peakLocation;
-    rtn = static_cast<int>((peakLocation * 60.0f) + 0.5f);
-  }
-  // The reading is the average of the windows behind it, so how far apart those windows fell is
-  // what it is worth, floored at what one window can resolve.
-  uncertainty = 0;
-  if (rtn > 0) {
-    uncertainty = std::max(ResolutionBpm(dataLength), static_cast<uint8_t>((hrSpread * 60.0f / 2.0f) + 0.999f));
-  }
-  // The average of the windows before a rejected one is still a number, but publishing it would
-  // hand whoever collects readings the same value again as if this window had confirmed it. Nothing
-  // new, which is what 0 tells the task.
-  if (artifact && rtn > 0) {
+  if (heldBack) {
+    // The old value may remain on a screen as a known reading, but this window did not confirm it.
+    // In particular, do not append it to the epoch's settled evidence with a fresh uncertainty of 5.
+    uncertainty = 0;
+    windowStatus = WindowStatus::HeldBack;
     return 0;
   }
+  location = HeartRateAverage(location);
+  lastPeakLocation = location;
+  const int rtn = static_cast<int>((location * 60.0f) + 0.5f);
+  // The reading is the average of the windows behind it, so how far apart those windows fell is
+  // what it is worth, floored at what one window can resolve.
+  uncertainty = std::max(ResolutionBpm(dataLength), static_cast<uint8_t>((hrSpread * 60.0f / 2.0f) + 0.999f));
+  windowStatus = WindowStatus::Valid;
   return rtn;
 }
 
@@ -429,16 +460,24 @@ bool Ppg::HasMotionArtifact() const {
   return highest - lowest > artifactWanderFactor * pulse;
 }
 
-void Ppg::SpectrumAverage(const float* data, float* spectrum, int length, bool reset) {
+void Ppg::SpectrumAverage(const float* data, bool reset) {
   if (reset) {
-    spectralAvgCount = 0;
+    ResetSpectralAverage();
   }
-  float count = static_cast<float>(spectralAvgCount);
-  for (int idx = 0; idx < length; idx++) {
-    spectrum[idx] = (spectrum[idx] * count + data[idx]) / (count + 1);
-  }
-  if (spectralAvgCount < spectralAvgMax) {
+  std::copy_n(data, spectrumLength, spectralHistory[spectralAvgIndex].begin());
+  spectralAvgIndex = (spectralAvgIndex + 1) % spectralHistory.size();
+  if (spectralAvgCount < spectralHistory.size()) {
     spectralAvgCount++;
+  }
+
+  spectrum.fill(0.0f);
+  for (uint16_t history = 0; history < spectralAvgCount; history++) {
+    for (uint16_t idx = 0; idx < spectrumLength; idx++) {
+      spectrum[idx] += spectralHistory[history][idx];
+    }
+  }
+  for (float& value : spectrum) {
+    value /= static_cast<float>(spectralAvgCount);
   }
 }
 

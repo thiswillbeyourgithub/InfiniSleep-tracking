@@ -38,6 +38,9 @@ namespace {
 
   struct Run {
     std::vector<Reading> readings;
+    int invalidWindows = 0;
+    int artifactWindows = 0;
+    int heldBackWindows = 0;
 
     bool Any() const {
       return !readings.empty();
@@ -93,8 +96,8 @@ namespace {
   // (from `swingFrom` seconds on, for `swingFor` of them), white noise, all on the DC level the LED returns. Amplitudes are in ADC counts, the units Hrs3300::ReadHrsAls hands over.
   //
   // Fed the way HeartRateTask feeds the sensor: one sample every deltaTms, then whatever
-  // HeartRate() has to say about it. The ambient light and reset handling is copied from
-  // HeartRateTask::Work, so a reading here is a reading on the watch.
+  // HeartRate() has to say about it. The ambient light handling is copied from HeartRateTask::Work,
+  // so a reading here is a reading on the watch.
   //
   // `swingHz` moves the swing off one a second, to a footstep cadence for instance, and `sway` adds
   // the baseline lurching an arm or a strap moving puts under it over the same seconds, at two
@@ -131,11 +134,15 @@ namespace {
       }
       const int8_t ambient = ppg.Preprocess(static_cast<uint16_t>(value), als);
       int reading = ppg.HeartRate();
+      if (ppg.Status() == Ppg::WindowStatus::Invalid) {
+        run.invalidWindows++;
+      } else if (ppg.Status() == Ppg::WindowStatus::Artifact) {
+        run.artifactWindows++;
+      } else if (ppg.Status() == Ppg::WindowStatus::HeldBack) {
+        run.heldBackWindows++;
+      }
       if (ambient > 0) {
         ppg.Reset(true);
-        reading = 0;
-      } else if (reading < 0) {
-        ppg.Reset(false);
         reading = 0;
       }
       if (reading > 0) {
@@ -285,29 +292,64 @@ int main() {
   }
 
   // A walk the way the sensor can see it: footsteps at 1.8 Hz over a baseline the moving arm drags
-  // about by many times the pulse. Unwatched, windows under the movement are thrown away, and what
-  // is published is never worse than what a watched measurement publishes.
+  // about by many times the pulse. Both modes can veto a bad current window. Unwatched mode also
+  // keeps raw movement out of the spectral history, which must produce more explicit rejects.
   //
-  // What this does not show, because synthetic data cannot: that the windows thrown away would have
-  // been wrong. With a baseline lurching this much the spectrum already rejects the footsteps or
-  // reads through them, so here the gate only costs windows. Whether a real arm produces windows
-  // the spectrum gets wrong and the gate catches is for a wrist to tell. And footsteps over a
-  // baseline that moves no more than they swing pass the gate as a pulse would: comparing the
-  // baseline to the swing is what keeps breathing from being taken for movement.
+  // What this does not show, because synthetic data cannot: that every window thrown away would have
+  // been wrong. Whether a real arm produces windows the spectrum gets wrong and the gate catches is
+  // for a wrist to tell. Footsteps over a baseline that moves no more than they swing can pass the
+  // gate as a pulse would: comparing the baseline to the swing keeps breathing from looking like
+  // movement.
   printf("a walk in the middle of an unwatched measurement\n");
   for (float sway : {4000.0f, 8000.0f}) {
     const Run watched = Measure(65.0f, 50.0f, 200.0f, 10.0f, 0.0f, 0.25f, 300.0f, 15.0f, 20.0f, 1.8f, sway);
     const Run unwatched = Measure(65.0f, 50.0f, 200.0f, 10.0f, 0.0f, 0.25f, 300.0f, 15.0f, 20.0f, 1.8f, sway, true);
-    printf("  sway %4.0f: watched %2zu readings, worst error %2d; unwatched %2zu readings, worst error %2d, at 50 s = %3d bpm\n",
+    printf("  sway %4.0f: watched %2zu readings/%2d artifacts, worst error %2d; unwatched %2zu readings/%2d artifacts, worst error %2d, at 50 s = %3d bpm\n",
            sway,
            watched.readings.size(),
+           watched.artifactWindows,
            watched.WorstError(65.0f),
            unwatched.readings.size(),
+           unwatched.artifactWindows,
            unwatched.WorstError(65.0f),
            unwatched.Last());
-    CHECK(unwatched.readings.size() < watched.readings.size());
+    CHECK(watched.artifactWindows == 0);
+    CHECK(unwatched.artifactWindows > 0);
     CHECK(unwatched.WorstError(65.0f) <= watched.WorstError(65.0f));
     CHECK(std::abs(unwatched.Last() - 65) <= 3);
+  }
+
+  // Once the acquisition buffer contains only flat input, no window can confirm the pulse that was
+  // there before. Averaging only the positive survivors of the old heart rate history republishes
+  // that pulse as fresh evidence instead.
+  printf("signal loss invalidates the old reading\n");
+  for (bool rejectArtifacts : {false, true}) {
+    Ppg ppg;
+    ppg.SetArtifactRejection(rejectArtifacts);
+    int positiveWindowsAfterFlat = 0;
+    int invalidWindowsAfterFlat = 0;
+    for (int idx = 0; idx < 500; idx++) {
+      const bool clean = idx < 250;
+      const float t = static_cast<float>(idx) / sampleRate;
+      const float value = clean ? 20000.0f + 200.0f * sinf(2.0f * pi * 1.2f * t) +
+                                      50.0f * sinf(4.0f * pi * 1.2f * t + 0.7f)
+                                : 20000.0f;
+      ppg.Preprocess(static_cast<uint16_t>(value), 100);
+      const int reading = ppg.HeartRate();
+      const bool fullWindow = idx >= Ppg::dataLength - 1 && (idx - (Ppg::dataLength - 1)) % 5 == 0;
+      if (idx >= 320 && fullWindow && reading > 0) {
+        positiveWindowsAfterFlat++;
+      }
+      if (idx >= 320 && fullWindow && ppg.Status() == Ppg::WindowStatus::Invalid) {
+        invalidWindowsAfterFlat++;
+      }
+    }
+    printf("  artifact rejection %d: %d positive and %d invalid windows after the buffer went flat\n",
+           rejectArtifacts,
+           positiveWindowsAfterFlat,
+           invalidWindowsAfterFlat);
+    CHECK(positiveWindowsAfterFlat == 0);
+    CHECK(invalidWindowsAfterFlat > 0);
   }
 
   // Nothing on the wrist means no reading, however loud the noise. A watch that invents a number

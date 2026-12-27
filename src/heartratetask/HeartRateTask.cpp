@@ -24,7 +24,6 @@ void HeartRateTask::Process(void* instance) {
 }
 
 void HeartRateTask::Work() {
-  int lastBpm = 0;
   while (true) {
     Messages msg;
     uint32_t delay;
@@ -47,7 +46,6 @@ void HeartRateTask::Work() {
         case Messages::WakeUp:
           state = States::Running;
           if (measurementStarted) {
-            lastBpm = 0;
             StartMeasurement();
           }
           break;
@@ -55,7 +53,6 @@ void HeartRateTask::Work() {
           if (measurementStarted) {
             break;
           }
-          lastBpm = 0;
           StartMeasurement();
           measurementStarted = true;
           break;
@@ -72,33 +69,30 @@ void HeartRateTask::Work() {
     if (measurementStarted) {
       auto sensorData = heartRateSensor.ReadHrsAls();
       int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
+      if (ambient > 0) {
+        ppg.Reset(true);
+        controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0, 0);
+        continue;
+      }
+
       // Every window rather than at the start of a measurement, since the screen can come on or go
       // off halfway through one, and the window should be judged by who is watching when it closes.
       ppg.SetArtifactRejection(!controller.IsWearerWatching());
-      int bpm = ppg.HeartRate();
-
-      // If ambient light detected or a reset requested (bpm < 0)
-      if (ambient > 0) {
-        // Reset all DAQ buffers
-        ppg.Reset(true);
-        // Force state to NotEnoughData (below)
-        lastBpm = 0;
-        bpm = 0;
-      } else if (bpm < 0) {
-        // Reset all DAQ buffers except HRS buffer
-        ppg.Reset(false);
-        // Set HR to zero and update
-        bpm = 0;
-        controller.Update(Controllers::HeartRateController::States::Running, bpm, 0);
-      }
-
-      if (lastBpm == 0 && bpm == 0) {
-        controller.Update(Controllers::HeartRateController::States::NotEnoughData, bpm, 0);
-      }
-
-      if (bpm != 0) {
-        lastBpm = bpm;
-        controller.Update(Controllers::HeartRateController::States::Running, lastBpm, ppg.Uncertainty());
+      const int bpm = ppg.HeartRate();
+      switch (ppg.Status()) {
+        case Controllers::Ppg::WindowStatus::NoWindow:
+          // No new estimate was due. Keep the last publication rather than treating this as a reject.
+          break;
+        case Controllers::Ppg::WindowStatus::Valid:
+          controller.Update(Controllers::HeartRateController::States::Running, bpm, ppg.Uncertainty());
+          break;
+        case Controllers::Ppg::WindowStatus::Invalid:
+        case Controllers::Ppg::WindowStatus::Artifact:
+        case Controllers::Ppg::WindowStatus::HeldBack:
+          // This window did not confirm the old value. Clear it instead of leaving a stale positive
+          // value marked Live or adding the old value to the epoch again.
+          controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0, 0);
+          break;
       }
     }
   }
