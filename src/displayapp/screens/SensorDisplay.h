@@ -31,9 +31,9 @@ namespace Pinetime {
       /// a screen would read as a heart rate.
       const char* HeartRateText(const Controllers::HeartRateController::Shown& shown, char* buffer, size_t size);
 
-      /// The colour a heart rate is drawn in: the watch face's own, given as fresh, for a live or
-      /// recent reading, orange once it is aging and grey once it is old or there is none, so a
-      /// number from hours ago never passes for one from now.
+      /// The colour a heart rate is drawn in: the theme's active green for a live measurement, the
+      /// watch face's own, given as fresh, for a recent reading, orange once it is aging and grey once
+      /// it is old or there is none, so a number from hours ago never passes for one from now.
       lv_color_t HeartRateColour(Controllers::HeartRateController::Freshness freshness, lv_color_t fresh);
 
       /// Draws a heart rate row made of an icon and a value label, both in HeartRateColour.

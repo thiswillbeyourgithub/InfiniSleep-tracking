@@ -5,6 +5,7 @@
 #include "components/heartrate/HeartRateController.h"
 #include "components/motion/MotionController.h"
 #include "components/settings/Settings.h"
+#include "displayapp/InfiniTimeTheme.h"
 
 namespace Pinetime {
   namespace Applications {
@@ -28,6 +29,7 @@ namespace Pinetime {
         using Freshness = Controllers::HeartRateController::Freshness;
         switch (freshness) {
           case Freshness::Live:
+            return Colors::highlight;
           case Freshness::Recent:
             return fresh;
           case Freshness::Aging:
