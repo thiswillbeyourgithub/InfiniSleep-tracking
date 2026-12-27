@@ -193,6 +193,11 @@ namespace Pinetime {
       void BeginActivityEpoch(Controllers::ActivityKind kind, bool wantsHeartRate, uint8_t periodMinutes);
       /// Wakes the sensor for an epoch and arms the settle window, for its first attempt or a retry.
       void StartEpochMeasurement();
+      /// Arms the settle timer, or closes the epoch immediately if the timer cannot be armed. An
+      /// epoch without a timer must never remain marked as measuring forever.
+      void ArmEpochTimer(TickType_t period);
+      /// Stops the settle timer, releases any sensor the epoch owns, and clears the in-flight state.
+      void FinishEpoch();
       /// The settle timer fired: either a measurement's window closed, which is recorded or retried,
       /// or the wait before a retry ran out, which starts the next attempt.
       void OnHeartRateSettleTimer();

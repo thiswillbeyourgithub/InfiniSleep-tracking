@@ -539,6 +539,15 @@ void SystemTask::GoToRunning() {
   if (state == SystemTaskState::Running) {
     return;
   }
+
+  // The screen is taking the sensor back. Close an epoch before the WakeUp below, while
+  // IsScreenAsleep() still lets ReleaseEpochSensor() power down a measurement the epoch started.
+  // A measurement the wearer left running is only slept here and is resumed by that same WakeUp.
+  // Finishing first also stops the settle timer, so it cannot release the sensor again later.
+  if (activityEpochMeasuring) {
+    RecordActivityEpoch();
+  }
+
   if (state == SystemTaskState::Sleeping || state == SystemTaskState::AODSleeping) {
     // SPI only switched off when entering Sleeping, not AOD or GoingToSleep
     if (state == SystemTaskState::Sleeping) {
@@ -748,17 +757,53 @@ void SystemTask::StartEpochMeasurement() {
   activityEpochAttemptBegan = xTaskGetTickCount();
   // Changed rather than just started, since the same timer also times the wait between two
   // attempts, which is longer. Changing the period of a dormant timer starts it.
-  xTimerChangePeriod(heartRateSettleTimer, heartRateSettlePeriod, 0);
+  ArmEpochTimer(heartRateSettlePeriod);
+}
+
+void SystemTask::ArmEpochTimer(TickType_t period) {
+  if (heartRateSettleTimer != nullptr && xTimerChangePeriod(heartRateSettleTimer, period, 0) == pdPASS) {
+    return;
+  }
+
+  // A live epoch with no timer would skip every later epoch while waiting for a callback that can
+  // never come. Record what the attempt has and release the sensor instead.
+  NRF_LOG_ERROR("[systemtask] Could not arm the heart rate settle timer");
+  RecordActivityEpoch();
+}
+
+void SystemTask::FinishEpoch() {
+  if (heartRateSettleTimer != nullptr && xTimerStop(heartRateSettleTimer, 0) != pdPASS) {
+    // Clearing the state still invalidates any callback already queued. A later epoch also reuses
+    // this timer, so a failed stop cannot leave an independent owner behind.
+    NRF_LOG_ERROR("[systemtask] Could not stop the heart rate settle timer");
+  }
+  ReleaseEpochSensor();
+  activityEpochMeasuring = false;
+  activityEpochStartedMeasurement = false;
+  activityEpochWaitingToRetry = false;
+  activityEpochWantsHeartRate = false;
+  activityEpochKind = Controllers::ActivityKind::Unknown;
+  activityEpochRetries = 0;
 }
 
 void SystemTask::OnHeartRateSettleTimer() {
+  if (!activityEpochMeasuring) {
+    return;
+  }
+  if (heartRateSettleTimer != nullptr && xTimerIsTimerActive(heartRateSettleTimer) == pdTRUE) {
+    // The message from an older expiry was still queued when a newer attempt armed this one-shot
+    // timer. If the newer attempt has already expired too, its own message is enough to close it;
+    // the first message processed does that and the rest see no active epoch above.
+    return;
+  }
+
   if (activityEpochWaitingToRetry) {
     activityEpochWaitingToRetry = false;
     // A session that ended during the wait has already written its closing boundary, and an
     // Asleep epoch recorded after it would reopen the night the wearer just closed. The epoch is
     // dropped instead; it only lacked a heart rate, and the boundary covers its time.
     if (activityEpochKind == Controllers::ActivityKind::Asleep && !infiniSleepController.IsTrackerEnabled()) {
-      activityEpochMeasuring = false;
+      FinishEpoch();
       return;
     }
     // Picked up in the meantime, the sensor is the wearer's again and is not driven from here.
@@ -777,7 +822,7 @@ void SystemTask::OnHeartRateSettleTimer() {
     // measurement carry the sensor settling against the skin, and a wrist that moved once early
     // on is outvoted by a still one given time. Cheaper than a retry, which pays the settling
     // again.
-    xTimerChangePeriod(heartRateSettleTimer, heartRateExtendStep, 0);
+    ArmEpochTimer(heartRateExtendStep);
     return;
   }
 
@@ -788,7 +833,7 @@ void SystemTask::OnHeartRateSettleTimer() {
     ReleaseEpochSensor();
     activityEpochRetries++;
     activityEpochWaitingToRetry = true;
-    xTimerChangePeriod(heartRateSettleTimer, heartRateRetryWait, 0);
+    ArmEpochTimer(heartRateRetryWait);
     return;
   }
 
@@ -1025,8 +1070,7 @@ void SystemTask::RecordActivityEpoch() {
     activityLogController.AddFiltered(record);
   }
 
-  ReleaseEpochSensor();
-  activityEpochMeasuring = false;
+  FinishEpoch();
 }
 
 void SystemTask::ReleaseEpochSensor() {
