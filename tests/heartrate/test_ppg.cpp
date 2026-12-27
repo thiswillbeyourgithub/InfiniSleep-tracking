@@ -223,6 +223,46 @@ int main() {
          earlyLatencyLimit,
          latencyLimit);
 
+  printf("full-window serials identify slides, not half-window estimates\n");
+  {
+    static_assert(Ppg::independentWindowStride * Ppg::overlapWindow >= Ppg::dataLength);
+    static_assert((Ppg::independentWindowStride - 1) * Ppg::overlapWindow < Ppg::dataLength);
+    Ppg ppg;
+    CHECK(ppg.WindowSerial() == 0);
+    for (int idx = 0; idx < Ppg::earlyDataLength; idx++) {
+      ppg.Preprocess(20000, 100);
+      ppg.HeartRate();
+    }
+    CHECK(ppg.WindowSerial() == 0);
+    for (int idx = Ppg::earlyDataLength; idx < Ppg::dataLength - 1; idx++) {
+      ppg.Preprocess(20000, 100);
+      ppg.HeartRate();
+    }
+    CHECK(ppg.WindowSerial() == 0);
+    ppg.Preprocess(20000, 100);
+    ppg.HeartRate();
+    CHECK(ppg.WindowSerial() == 1);
+    // No new sample and no new slide means no new identity, even if the caller asks again.
+    ppg.HeartRate();
+    CHECK(ppg.Status() == Ppg::WindowStatus::NoWindow);
+    CHECK(ppg.WindowSerial() == 1);
+    // Flat input is rejected, but every full window still advances the serial exactly once.
+    for (uint32_t expected = 2; expected <= 4; expected++) {
+      for (int idx = 0; idx < Ppg::overlapWindow; idx++) {
+        ppg.Preprocess(20000, 100);
+        ppg.HeartRate();
+      }
+      CHECK(ppg.WindowSerial() == expected);
+    }
+    ppg.Reset(true);
+    CHECK(ppg.WindowSerial() == 4);
+    for (int idx = 0; idx < Ppg::dataLength; idx++) {
+      ppg.Preprocess(20000, 100);
+      ppg.HeartRate();
+    }
+    CHECK(ppg.WindowSerial() == 5);
+  }
+
   // How strong the pulse is must not decide whether it is found at all: every magnitude in the
   // spectrum scales with it, so any threshold compared against one has to scale too.
   printf("accuracy and latency against pulse strength\n");

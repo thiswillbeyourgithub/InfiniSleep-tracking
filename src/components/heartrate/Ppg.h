@@ -24,6 +24,12 @@ namespace Pinetime {
         return windowStatus;
       }
 
+      /// Identity of the latest full-window slide. It advances for valid and rejected windows alike,
+      /// never for the half-window estimate, and is deliberately not reset with the acquisition.
+      uint32_t WindowSerial() const {
+        return windowSerial;
+      }
+
       /// Half width in bpm of the spread of the readings behind the last heart rate returned, or 0
       /// when there is no reading.
       ///
@@ -57,15 +63,16 @@ namespace Pinetime {
       // that the bin spacing, the region of interest and the peak search stay the ones the full
       // window uses. It buys a number in half the time, at twice the uncertainty.
       static constexpr uint16_t earlyDataLength = dataLength >> 1;
+      // Number of new samples between full-window analyses: a 0.5 second update rate at 10 Hz.
+      static constexpr uint16_t overlapWindow = 5;
+      // Serial distance at which two full windows share no samples. One less still overlaps.
+      static constexpr uint16_t independentWindowStride = (dataLength + overlapWindow - 1) / overlapWindow;
 
     private:
       // The sampling frequency (Hz) based on sampling time in milliseconds (DeltaTms)
       static constexpr float sampleFreq = 1000.0f / static_cast<float>(deltaTms);
       // The frequency resolution (Hz)
       static constexpr float freqResolution = sampleFreq / dataLength;
-      // Number of samples before each analysis
-      // 0.5 second update rate at 10Hz
-      static constexpr uint16_t overlapWindow = 5;
       // Number of recent full-window spectra in the running average. The history is finite: once
       // these windows have been replaced, a spectrum from an earlier signal cannot survive.
       static constexpr uint16_t spectralAverageLength = 20;
@@ -159,6 +166,7 @@ namespace Pinetime {
       float lastPeakLocation = 0.0f;
       uint32_t alsThreshold = UINT32_MAX;
       uint32_t alsValue = 0;
+      uint32_t windowSerial = 0;
       uint16_t dataIndex = 0;
       bool resetSpectralAvg = true;
       WindowStatus windowStatus = WindowStatus::NoWindow;

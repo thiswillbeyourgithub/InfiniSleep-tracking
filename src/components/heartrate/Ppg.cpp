@@ -416,6 +416,7 @@ int Ppg::EarlyHeartRate() {
 // Pass init == true to reset spectral averaging. Status() says whether the return value is new
 // evidence, an invalid window, or a valid window held back for confirmation.
 int Ppg::ProcessHeartRate(bool init) {
+  windowSerial++;
   ComputeSpectrum(dataLength);
   // Movement rejected on the raw samples never enters the spectral history.
   const bool artifact = artifactRejection && HasMotionArtifact();
