@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include "drivers/TwiMaster.h"
 
 namespace Pinetime {
@@ -23,7 +24,8 @@ namespace Pinetime {
 
       struct PackedHrsAls {
         uint16_t hrs;
-        uint16_t als;
+        // The ALS register packing exposes 17 bits. Keep all of them for ambient-light comparisons.
+        uint32_t als;
       };
 
       Hrs3300(TwiMaster& twiMaster, uint8_t twiAddress);

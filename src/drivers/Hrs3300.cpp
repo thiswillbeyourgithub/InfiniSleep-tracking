@@ -96,7 +96,7 @@ Hrs3300::PackedHrsAls Hrs3300::ReadHrsAls() {
   m = static_cast<uint8_t>(Registers::C1dataM) - baseOffset;
   h = static_cast<uint8_t>(Registers::C1dataH) - baseOffset;
   l = static_cast<uint8_t>(Registers::C1dataL) - baseOffset;
-  res.als = ((buf[h] & 0x3f) << 11) | (buf[m] << 3) | (buf[l] & 0x07);
+  res.als = (static_cast<uint32_t>(buf[h] & 0x3f) << 11) | (static_cast<uint32_t>(buf[m]) << 3) | (buf[l] & 0x07);
 
   return res;
 }

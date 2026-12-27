@@ -14,7 +14,7 @@ namespace Pinetime {
     class Ppg {
     public:
       Ppg();
-      int8_t Preprocess(uint16_t hrs, uint16_t als);
+      int8_t Preprocess(uint16_t hrs, uint32_t als);
       int HeartRate();
 
       /// Half width in bpm of the spread of the readings behind the last heart rate returned, or 0
@@ -88,8 +88,9 @@ namespace Pinetime {
       // normalised: every magnitude in it, the DC residual included, scales with how strong the
       // pulse is, so an absolute limit rejects exactly the windows with the most signal in them.
       static constexpr float dcThreshold = 0.5f;
-      // ALS detection factor
-      static constexpr float alsFactor = 2.0f;
+      // Ambient light must more than double before the acquisition is reset. Integer arithmetic
+      // keeps the threshold from wrapping when the sensor reports a bright-light value.
+      static constexpr uint32_t alsFactor = 2;
       // Artifact rejection splits a window into this many segments, 1.6 s each: at least one beat
       // in every one of them down to 38 bpm, so each segment's swing carries a whole pulse.
       static constexpr uint16_t artifactSegments = 4;
@@ -122,8 +123,8 @@ namespace Pinetime {
       uint16_t avgIndex = 0;
       uint16_t spectralAvgCount = 0;
       float lastPeakLocation = 0.0f;
-      uint16_t alsThreshold = UINT16_MAX;
-      uint16_t alsValue = 0;
+      uint32_t alsThreshold = UINT32_MAX;
+      uint32_t alsValue = 0;
       uint16_t dataIndex = 0;
       float peakLocation;
       bool resetSpectralAvg = true;
@@ -137,6 +138,7 @@ namespace Pinetime {
       bool artifactRejection = false;
 
       bool HasMotionArtifact() const;
+      void UpdateAlsThreshold();
       int ProcessHeartRate(bool init);
       int EarlyHeartRate();
       void ComputeSpectrum(uint16_t length);

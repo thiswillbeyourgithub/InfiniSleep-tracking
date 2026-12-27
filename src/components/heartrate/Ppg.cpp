@@ -170,7 +170,7 @@ Ppg::Ppg() {
   spectrum.fill(0.0f);
 }
 
-int8_t Ppg::Preprocess(uint16_t hrs, uint16_t als) {
+int8_t Ppg::Preprocess(uint16_t hrs, uint32_t als) {
   if (dataIndex < dataLength) {
     dataHRS[dataIndex++] = hrs;
   }
@@ -179,6 +179,10 @@ int8_t Ppg::Preprocess(uint16_t hrs, uint16_t als) {
     return 1;
   }
   return 0;
+}
+
+void Ppg::UpdateAlsThreshold() {
+  alsThreshold = alsValue > UINT32_MAX / alsFactor ? UINT32_MAX : alsValue * alsFactor;
 }
 
 int Ppg::HeartRate() {
@@ -213,7 +217,7 @@ void Ppg::Reset(bool resetDaqBuffer) {
   avgIndex = 0;
   dataAverage.fill(0.0f);
   lastPeakLocation = 0.0f;
-  alsThreshold = UINT16_MAX;
+  alsThreshold = UINT32_MAX;
   alsValue = 0;
   resetSpectralAvg = true;
   spectrum.fill(0.0f);
@@ -301,7 +305,7 @@ int Ppg::EarlyHeartRate() {
   // Half the samples spread the peak over twice the bins, which the width limit has to allow for.
   const float location = PeakFrequency(maxPeakWidth * static_cast<float>(dataLength) / static_cast<float>(earlyDataLength));
   // Arm ambient light rejection now rather than seconds from now, when the full window lands.
-  alsThreshold = static_cast<uint16_t>(alsValue * alsFactor);
+  UpdateAlsThreshold();
   if (location == 0.0f) {
     return 0;
   }
@@ -323,7 +327,7 @@ int Ppg::ProcessHeartRate(bool init) {
     resetSpectralAvg = true;
   }
   // Set the ambient light threshold and return HR in BPM
-  alsThreshold = static_cast<uint16_t>(alsValue * alsFactor);
+  UpdateAlsThreshold();
   // A window an octave away from the reading is held back until enough of them in a row say the
   // reading is the one that is wrong. Averaged in straight away, a few of them would drag the
   // reading to a value in between that is neither.

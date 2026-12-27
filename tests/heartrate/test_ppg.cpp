@@ -111,7 +111,8 @@ namespace {
               float swingFor = 1e9f,
               float swingHz = 1.0f,
               float sway = 0.0f,
-              bool rejectArtifacts = false) {
+              bool rejectArtifacts = false,
+              uint32_t als = 100) {
     Ppg ppg;
     ppg.SetArtifactRejection(rejectArtifacts);
     Run run;
@@ -128,7 +129,7 @@ namespace {
         seed = seed * 1103515245u + 12345u;
         value += noise * ((static_cast<float>((seed >> 16) & 0x7fff) / 16383.5f) - 1.0f);
       }
-      const int8_t ambient = ppg.Preprocess(static_cast<uint16_t>(value), 100);
+      const int8_t ambient = ppg.Preprocess(static_cast<uint16_t>(value), als);
       int reading = ppg.HeartRate();
       if (ambient > 0) {
         ppg.Reset(true);
@@ -233,6 +234,17 @@ int main() {
            run.WorstError(bpm));
     CHECK(run.Any());
     CHECK(run.WorstError(bpm) <= 3);
+  }
+
+  // Bright steady light is not a change in ambient light. The ALS register exposes 17 bits, so
+  // values above 16 bits must not wrap the threshold and reset every sample forever.
+  printf("steady bright ambient light\n");
+  for (uint32_t als : {32767u, 32768u, 40000u, 60000u}) {
+    Run run = Measure(72.0f, 20.0f, 200.0f, 10.0f, 0.0f, 0.25f, 0.0f, 0.0f, 1e9f, 1.0f, 0.0f, false, als);
+    printf("  ALS %5u: %2zu readings, at 20 s = %3d bpm +- %2d\n", als, run.readings.size(), run.Last(), run.LastUncertainty());
+    CHECK(run.Any());
+    CHECK(std::abs(run.Last() - 72) <= 3);
+    CHECK(run.LastUncertainty() < ResolutionBpm(Ppg::earlyDataLength));
   }
 
   // An arm swinging at 1 Hz puts a peak at 60 "bpm", right where half of a 120 bpm heart rate would
