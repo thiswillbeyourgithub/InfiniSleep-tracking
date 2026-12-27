@@ -286,14 +286,16 @@ float Ppg::PeakFrequency(const float* values, float maxWidth) {
     // Detrend differentiates, which weighs every bin by its frequency: a harmonic half the height
     // of the fundamental in the raw signal comes out level with it. Left to the peak search, the two
     // read as two candidates and the window is thrown away, or the harmonic wins and the heart rate
-    // is reported doubled. So the search ends below the harmonic. When a real peak sits at half the
-    // frequency of the strongest one, the strongest is the harmonic and the lower one the heart rate.
+    // is reported doubled. So the search ends below the harmonic. A real peak at half the strongest
+    // frequency identifies the lower one as the heart rate only when the strongest has no significant
+    // harmonic of its own. That guard keeps a real 120 bpm pulse with a 60 bpm arm swing at 120.
     float searchEnd = static_cast<float>(hrROIend);
     const float fundamental = top >= 2 * hrROIbegin ? PeakNear(values, (top + 1) / 2) : 0.0f;
-    if (fundamental >= harmonicThreshold * max) {
+    const float secondHarmonic = PeakNear(values, 2 * top);
+    if (fundamental >= fundamentalThreshold * max && secondHarmonic < secondHarmonicThreshold * max) {
       max = fundamental;
       searchEnd = 0.75f * static_cast<float>(top);
-    } else if (PeakNear(values, 2 * top) > 0.0f) {
+    } else if (secondHarmonic > 0.0f) {
       searchEnd = std::min(searchEnd, 1.5f * static_cast<float>(top));
     }
     // Reuse VImag for interpolation x values passed to PeakSearch

@@ -68,12 +68,15 @@ namespace Pinetime {
       static constexpr uint16_t spectralAverageLength = 20;
       // Multiple Peaks above this threshold (% of max) are rejected
       static constexpr float peakDetectionThreshold = 0.6f;
-      // A local maximum at half the frequency of the strongest peak, at least this fraction of it,
-      // makes the strongest peak the second harmonic and the lower one the heart rate. Chosen on
-      // synthetic pulses: a true 120 bpm with only noise at 60 stays under it, a 65 bpm read as
-      // 130 clears it. So does a 1 Hz arm swing nearly as strong as the pulse: walking at 120 bpm can
-      // be read as 60, the price of not reading a resting 65 as 130.
-      static constexpr float harmonicThreshold = 0.45f;
+      // A local maximum at half the strongest peak can be the fundamental when the strongest peak is
+      // its second harmonic. This lower bound still rejects the small half-frequency peak produced by
+      // the arm-swing cases below (under 0.08 of the strongest), while a true 65 bpm fundamental stays
+      // above 0.20 even when its raw second harmonic is three times as strong.
+      static constexpr float fundamentalThreshold = 0.15f;
+      // A significant local maximum at twice the strongest peak says that the strongest peak is a
+      // fundamental in its own right, so do not fold it down to half its frequency. The arm-swing
+      // cases have about 0.19 here; the doubled 65 bpm peak has about 0.001.
+      static constexpr float secondHarmonicThreshold = 0.12f;
       // Consecutive windows a peak an octave away from the current reading (twice or half of it)
       // has to hold before it replaces the reading. A heart rate does not double in a few seconds,
       // a harmonic or an arm swing winning a window or two does.

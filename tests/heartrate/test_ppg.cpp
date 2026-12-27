@@ -230,11 +230,19 @@ int main() {
   // A pulse whose second harmonic is as strong as the fundamental, the shape a sharp systolic rise
   // gives. Detrend differentiates, so in the spectrum the harmonic comes out about twice the heart
   // rate, and a 65 bpm wrist was read as 130.
-  printf("second harmonic as strong as the heart rate\n");
-  for (float bpm : {50.0f, 65.0f, 80.0f, 100.0f}) {
-    Run run = Measure(bpm, 20.0f, 200.0f, 10.0f, 0.0f, 1.0f);
-    printf("  %5.0f bpm: %2zu readings, first %3d, at 20 s = %3d bpm, worst error %2d\n",
+  printf("second harmonic as strong as, or stronger than, the heart rate\n");
+  for (const auto& [bpm, harmonic] : {std::pair {50.0f, 1.0f},
+                                      std::pair {65.0f, 1.0f},
+                                      std::pair {65.0f, 1.4f},
+                                      std::pair {65.0f, 1.5f},
+                                      std::pair {65.0f, 2.0f},
+                                      std::pair {65.0f, 3.0f},
+                                      std::pair {80.0f, 1.0f},
+                                      std::pair {100.0f, 1.0f}}) {
+    Run run = Measure(bpm, 20.0f, 200.0f, 10.0f, 0.0f, harmonic);
+    printf("  %5.0f bpm harmonic %.1f: %2zu readings, first %3d, at 20 s = %3d bpm, worst error %2d\n",
            bpm,
+           harmonic,
            run.readings.size(),
            run.First(),
            run.Last(),
