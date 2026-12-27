@@ -1,4 +1,5 @@
 #include "components/ble/BondStorage.h"
+#include "utility/AtomicFile.h"
 
 #include <cstring>
 
@@ -247,23 +248,7 @@ bool BondStorage::Write(const Data& data) {
     return true;
   }
 
-  lfs_file_t file;
-  if (fs.FileOpen(&file, temporaryBondPath, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC) != 0) {
-    return false;
-  }
-
-  bool ok = fs.FileWrite(&file, image.data(), imageSize) == static_cast<int>(imageSize);
-  if (fs.FileClose(&file) != 0) {
-    ok = false;
-  }
-  if (!ok) {
-    fs.FileDelete(temporaryBondPath);
-    return false;
-  }
-
-  // littlefs rename is atomic. Until it succeeds, the previous bond.dat remains the valid image.
-  if (fs.Rename(temporaryBondPath, bondPath) != 0) {
-    fs.FileDelete(temporaryBondPath);
+  if (!Pinetime::Utility::WriteFileAtomically(fs, bondPath, temporaryBondPath, image.data(), imageSize)) {
     return false;
   }
 
