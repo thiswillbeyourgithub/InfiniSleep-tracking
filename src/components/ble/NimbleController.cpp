@@ -222,6 +222,7 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
 
       if (event->connect.status != 0) {
         /* Connection failed; resume advertising. */
+        ClearPairingKey();
         currentTimeClient.Reset();
         alertNotificationClient.Reset();
         connectionHandle = BLE_HS_CONN_HANDLE_NONE;
@@ -241,6 +242,7 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       NRF_LOG_INFO("Disconnect event : BLE_GAP_EVENT_DISCONNECT");
       NRF_LOG_INFO("disconnect reason=%d", event->disconnect.reason);
 
+      ClearPairingKey();
       if (event->disconnect.conn.sec_state.bonded) {
         ScheduleBondPersist(event->disconnect.conn);
       }
@@ -276,6 +278,9 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       NRF_LOG_INFO("Security event : BLE_GAP_EVENT_ENC_CHANGE");
       NRF_LOG_INFO("encryption change event; status=%0X ", event->enc_change.status);
 
+      // NimBLE reports both pairing success and failure here. The PIN is no longer needed either
+      // way, and a disconnect is a fallback for failures that never reach this event.
+      ClearPairingKey();
       if (event->enc_change.status == 0) {
         struct ble_gap_conn_desc desc = {};
         if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0) {
@@ -331,9 +336,12 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
         } while (passkey_rand > 4293999999);
         pkey.passkey = passkey_rand % 1000000;
 
+        pairingKeyPending = true;
         bleController.SetPairingKey(pkey.passkey);
         systemTask.PushMessage(Pinetime::System::Messages::OnPairing);
-        ble_sm_inject_io(event->passkey.conn_handle, &pkey);
+        if (ble_sm_inject_io(event->passkey.conn_handle, &pkey) != 0) {
+          ClearPairingKey();
+        }
       }
       break;
 
@@ -459,6 +467,15 @@ void NimbleController::DisableRadio() {
   } else {
     ble_gap_adv_stop();
   }
+}
+
+void NimbleController::ClearPairingKey() {
+  if (!pairingKeyPending) {
+    return;
+  }
+
+  pairingKeyPending = false;
+  systemTask.PushMessage(Pinetime::System::Messages::PairingFinished);
 }
 
 void NimbleController::ScheduleBondPersist(const struct ble_gap_conn_desc& desc) {

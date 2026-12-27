@@ -447,6 +447,9 @@ void SystemTask::Work() {
           GoToRunning();
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::ShowPairingKey);
           break;
+        case Messages::PairingFinished:
+          displayApp.PushMessage(Pinetime::Applications::Display::Messages::HidePairingKey);
+          break;
         case Messages::BleRadioEnableToggle:
           if (settingsController.GetBleRadioEnabled()) {
             nimbleController.EnableRadio();

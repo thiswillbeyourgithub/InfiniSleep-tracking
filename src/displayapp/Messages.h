@@ -22,6 +22,7 @@ namespace Pinetime {
         // Does nothing when asleep
         NotifyDeviceActivity,
         ShowPairingKey,
+        HidePairingKey,
         AlarmTriggered,
         WakeAlarmTriggered,
         GradualWakeTriggered,

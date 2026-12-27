@@ -92,6 +92,7 @@ namespace Pinetime {
       void DisableRadio();
 
     private:
+      void ClearPairingKey();
       void PersistBond(const ble_addr_t& peerAddr);
       void RestoreBond();
       void ScheduleBondPersist(const struct ble_gap_conn_desc& desc);
@@ -130,6 +131,7 @@ namespace Pinetime {
       uint8_t addrType;
       uint16_t connectionHandle = BLE_HS_CONN_HANDLE_NONE;
       uint8_t fastAdvCount = 0;
+      bool pairingKeyPending = false;
 
       // The GAP callback runs before NimBLE writes newly paired keys to its RAM store. The event
       // is put on the host queue so the save runs after the current HCI event, including that

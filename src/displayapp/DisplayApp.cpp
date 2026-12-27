@@ -464,6 +464,13 @@ void DisplayApp::Refresh() {
         LoadNewScreen(Apps::PassKey, DisplayApp::FullRefreshDirections::Up);
         motorController.RunForDuration(35);
         break;
+      case Messages::HidePairingKey:
+        // The wearer may already have left the PIN screen. In that case its stack entry is gone
+        // too, and this late message must not pull whichever app is visible now off screen.
+        if (currentApp == Apps::PassKey) {
+          LoadPreviousScreen();
+        }
+        break;
       case Messages::TouchEvent: {
         if (state != States::Running) {
           break;

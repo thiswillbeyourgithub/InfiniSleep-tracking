@@ -23,6 +23,7 @@ namespace Pinetime {
       OnNewQuarterHour,
       OnChargingEvent,
       OnPairing,
+      PairingFinished,
       SetOffAlarm,
       SetOffWakeAlarm,
       SetOffGradualWake,
