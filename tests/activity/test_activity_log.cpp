@@ -568,7 +568,7 @@ int main() {
   }
 
   {
-    printf("a held heart rate is decided by the next record, then stored in order\n");
+    printf("a held heart rate waits through records without one, then stored in order\n");
     FS fs;
     ActivityLogController log(fs);
     log.Init();
@@ -576,7 +576,7 @@ int main() {
     log.AddFiltered(Rec(t0, 52, noMotion));
     log.AddFiltered(Rec(t0 + 300, 52, noMotion));
     log.AddFiltered(Rec(t0 + 600, 104, noMotion));  // the doubled one
-    // Each is held until the next arrives, so the newest is not readable yet.
+    // Each heart rate is held until the next heart rate arrives, so the newest is not readable yet.
     CHECK(log.RecordCount() == 2);
     log.AddFiltered(Rec(t0 + 900, 53, noMotion));  // says it was the harmonic
 
@@ -584,12 +584,74 @@ int main() {
     CHECK(all.size() == 3);
     CHECK(all.size() == 3 && all[2].timestamp == t0 + 600 && all[2].heartRate == 52);
 
-    // A record without a heart rate settles the held one on the past alone, and goes in after it.
+    // A record without a heart rate waits behind the held one rather than settling it early.
     log.AddFiltered(Rec(t0 + 1200, ActivityRecord::heartRateNotMeasured, noMotion, ActivityKind::Awake));
+    CHECK(log.RecordCount() == 3);
+    log.AddFiltered(Rec(t0 + 1500, 54, noMotion));
     all = ReadAll(log);
     CHECK(all.size() == 5);
     CHECK(all.size() == 5 && all[3].timestamp == t0 + 900 && all[3].heartRate == 53);
     CHECK(all.size() == 5 && all[4].timestamp == t0 + 1200 && all[4].kind == ActivityKind::Awake);
+  }
+
+  {
+    printf("a heart rate looks past records without one for its next reading\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 300, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 600, ActivityRecord::heartRateNotMeasured, noMotion));
+    log.AddFiltered(Rec(t0 + 900, 104, noMotion));
+    log.AddFiltered(Rec(t0 + 1200, ActivityRecord::heartRateNotMeasured, noMotion));
+    log.AddFiltered(Rec(t0 + 1500, 100, noMotion));
+
+    const auto all = ReadAll(log);
+    CHECK(all.size() == 5);
+    CHECK(all.size() == 5 && all[3].timestamp == t0 + 900 && all[3].heartRate == 104);
+  }
+
+  {
+    printf("pending records are bounded and flush oldest first\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    constexpr uint8_t pendingRecords = ActivityLogController::pendingCapacity;
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    for (uint8_t i = 1; i < pendingRecords; i++) {
+      log.AddFiltered(Rec(t0 + i * 300, ActivityRecord::heartRateNotMeasured, noMotion, ActivityKind::Awake));
+    }
+    CHECK(log.RecordCount() == 0);
+
+    log.AddFiltered(Rec(t0 + pendingRecords * 300, ActivityRecord::heartRateNotMeasured, noMotion, ActivityKind::Awake));
+    const auto all = ReadAll(log);
+    CHECK(all.size() == pendingRecords + 1);
+    bool ordered = all.size() == pendingRecords + 1;
+    for (size_t i = 0; i < all.size(); i++) {
+      ordered = ordered && all[i].timestamp == t0 + i * 300;
+    }
+    CHECK(ordered);
+    CHECK(all.size() == pendingRecords + 1 && all[0].heartRate == 52);
+  }
+
+  {
+    printf("an explicit flush releases pending records without a later reading\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 300, ActivityRecord::heartRateNotMeasured, noMotion, ActivityKind::Awake));
+    CHECK(log.RecordCount() == 0);
+    log.FlushHeld();
+    const auto all = ReadAll(log);
+    CHECK(all.size() == 2);
+    CHECK(all.size() == 2 && all[0].heartRate == 52);
+    CHECK(all.size() == 2 && all[1].kind == ActivityKind::Awake);
+    log.FlushHeld();
+    CHECK(log.RecordCount() == 2);
   }
 
   {
@@ -608,7 +670,7 @@ int main() {
   }
 
   {
-    printf("taking a session back or remarking it reaches the held record\n");
+    printf("taking a session back or remarking it reaches every pending record\n");
     FS fs;
     ActivityLogController log(fs);
     log.Init();
@@ -617,17 +679,58 @@ int main() {
     log.AddFiltered(Rec(t0 + 300, 61, noMotion));
     log.Remark(t0 + 300, ActivityKind::Asleep, ActivityKind::Awake);
     log.AddFiltered(Rec(t0 + 600, ActivityRecord::heartRateNotMeasured, noMotion));
+    CHECK(log.RecordCount() == 1);
+    log.AddFiltered(Rec(t0 + 900, 62, noMotion));
     auto all = ReadAll(log);
     CHECK(all.size() == 3);
     CHECK(all.size() == 3 && all[0].kind == ActivityKind::Asleep && all[1].kind == ActivityKind::Awake);
 
-    log.AddFiltered(Rec(t0 + 900, 62, noMotion));
     log.DropSince(t0 + 900);
     // Had it survived, this would resolve and store it.
     log.AddFiltered(Rec(t0 + 1200, ActivityRecord::heartRateNotMeasured, noMotion));
     all = ReadAll(log);
     CHECK(all.size() == 4);
     CHECK(all.size() == 4 && all[3].timestamp == t0 + 1200);
+  }
+
+  {
+    printf("dropping the newest end also forgets its filter history\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 300, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 600, 104, noMotion));
+    log.AddFiltered(Rec(t0 + 900, 104, noMotion));
+    log.DropSince(t0);
+
+    log.AddFiltered(Rec(t0 + 1200, 104, noMotion));
+    log.AddFiltered(Rec(t0 + 1500, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 1800, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 2100, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 2400, 52, noMotion));
+    const auto all = ReadAll(log);
+    CHECK(all.size() == 4);
+    CHECK(all.size() == 4 && all[0].heartRate == 104);
+  }
+
+  {
+    printf("clearing also forgets pending records and filter history\n");
+    FS fs;
+    ActivityLogController log(fs);
+    log.Init();
+
+    log.AddFiltered(Rec(t0, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 300, 52, noMotion));
+    log.Clear();
+    log.AddFiltered(Rec(t0 + 600, 104, noMotion));
+    log.AddFiltered(Rec(t0 + 900, 52, noMotion));
+    log.AddFiltered(Rec(t0 + 1200, 52, noMotion));
+    const auto all = ReadAll(log);
+    CHECK(all.size() == 2);
+    CHECK(all.size() == 2 && all[0].timestamp == t0 + 600 && all[0].heartRate == 104);
+    CHECK(all.size() == 2 && all[1].timestamp == t0 + 900);
   }
 
   if (failures == 0) {

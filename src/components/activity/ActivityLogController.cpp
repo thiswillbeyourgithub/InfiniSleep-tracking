@@ -33,6 +33,8 @@ bool ActivityLogController::AdoptRecordSize(uint8_t size) {
 
 void ActivityLogController::OnCleared() {
   SetRecordSize(narrowRecordSize);
+  pendingCount = 0;
+  heartRateFilter.Reset();
 }
 
 ActivityRecord ActivityLogController::At(uint16_t offset) const {
@@ -101,25 +103,46 @@ void ActivityLogController::Add(const ActivityRecord& record) {
   Unlock();
 }
 
-void ActivityLogController::AddFiltered(const ActivityRecord& record) {
+void ActivityLogController::FlushPending(uint8_t next, uint32_t nextAt) {
+  if (pendingCount == 0) {
+    return;
+  }
+
   // Resolved outside the lock: the filter is a few milliseconds of arithmetic, and the BLE task
   // reading the log has no reason to wait for it.
-  if (holding) {
-    held.heartRate = heartRateFilter.Resolve(held.heartRate, held.timestamp, record.heartRate, record.timestamp);
-    holding = false;
-    Add(held);
+  pending[0].heartRate = heartRateFilter.Resolve(pending[0].heartRate, pending[0].timestamp, next, nextAt);
+  for (uint8_t i = 0; i < pendingCount; i++) {
+    Add(pending[i]);
   }
-  if (record.heartRate == ActivityRecord::heartRateNotMeasured) {
+  pendingCount = 0;
+}
+
+void ActivityLogController::FlushHeld() {
+  FlushPending(ActivityRecord::heartRateNotMeasured, 0);
+}
+
+void ActivityLogController::AddFiltered(const ActivityRecord& record) {
+  if (pendingCount > 0 && record.heartRate != ActivityRecord::heartRateNotMeasured) {
+    // The new heart rate is the lookahead for the oldest pending one. Everything between them must
+    // be appended before the new record can be held, preserving the log's time order.
+    FlushPending(record.heartRate, record.timestamp);
+  } else if (pendingCount == pendingCapacity) {
+    // Bound the RAM and the invisible tail. Flushing oldest first loses lookahead, not records.
+    FlushHeld();
+  }
+
+  if (record.heartRate == ActivityRecord::heartRateNotMeasured && pendingCount == 0) {
     Add(record);
     return;
   }
-  held = record;
-  holding = true;
+  pending[pendingCount++] = record;
 }
 
 void ActivityLogController::DropSince(uint32_t sinceTimestamp) {
-  if (holding && held.timestamp >= sinceTimestamp) {
-    holding = false;
+  bool droppedPending = false;
+  while (pendingCount > 0 && pending[pendingCount - 1].timestamp >= sinceTimestamp) {
+    pendingCount--;
+    droppedPending = true;
   }
 
   Lock();
@@ -134,11 +157,19 @@ void ActivityLogController::DropSince(uint32_t sinceTimestamp) {
   }
 
   Unlock();
+
+  // A folded reading cannot be subtracted from the grid belief. If anything was removed, start
+  // again rather than let a discarded session influence the next one.
+  if (droppedPending || dropped > 0) {
+    heartRateFilter.Reset();
+  }
 }
 
 void ActivityLogController::Remark(uint32_t sinceTimestamp, ActivityKind from, ActivityKind to) {
-  if (holding && held.timestamp >= sinceTimestamp && held.kind == from) {
-    held.kind = to;
+  for (uint8_t i = 0; i < pendingCount; i++) {
+    if (pending[i].timestamp >= sinceTimestamp && pending[i].kind == from) {
+      pending[i].kind = to;
+    }
   }
 
   Lock();

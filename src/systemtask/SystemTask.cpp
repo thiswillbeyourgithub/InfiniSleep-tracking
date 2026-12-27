@@ -968,6 +968,10 @@ void SystemTask::MarkSessionAwakeSoFar() {
 }
 
 void SystemTask::RecordSessionBoundary() {
+  // A boundary is an instant the phone should see now, not a record queued behind an earlier heart
+  // rate. Flush that earlier reading causally before appending the boundary.
+  activityLogController.FlushHeld();
+
   Pinetime::Controllers::ActivityRecord record;
   record.timestamp = UtcNowSeconds();
   // Awake, and not a guess: someone who just pressed start or stop is awake. Neither sensor is

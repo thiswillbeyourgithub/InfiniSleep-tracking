@@ -28,6 +28,10 @@ namespace Pinetime {
       /// error.
       static constexpr uint16_t ramBudget = 2048;
 
+      /// Records AddFiltered() may keep back while waiting for the next heart rate. This is a
+      /// fixed RAM-only queue, not part of the ring budget or the file format.
+      static constexpr uint8_t pendingCapacity = 4;
+
       /// How a record is held in RAM and in the file, which is not how it is handed out.
       ///
       /// The first two bytes are CollectableLog's, holding a delta in minutes since a shared base
@@ -61,20 +65,27 @@ namespace Pinetime {
       void Add(const ActivityRecord& record);
 
       /// Add(), except that a record carrying a heart rate is held back until the next record
-      /// arrives, so that HeartRateFilter can judge its heart rate against the readings before it and
-      /// the one after, folding an octave error back (104 logged as 52 when 52 came before and 53
-      /// after). A record without one goes straight in, after resolving whatever was held, so the
-      /// log stays in time order; the held one is decided on the past alone then.
+      /// carrying one arrives, so that HeartRateFilter can judge its heart rate against the readings
+      /// before it and the one after, folding an octave error back (104 logged as 52 when 52 came
+      /// before and 53 after). Records without a heart rate wait behind it too, so the log stays in
+      /// time order and the filter can look past them. When the bounded queue is full, the oldest
+      /// heart rate is decided on the past alone and the pending records are appended oldest first.
       ///
-      /// The held record is invisible to reads and counts until then, and lives only in RAM: a
-      /// reboot loses it, which costs one reading. DropSince() and Remark() do reach it, so taking a
-      /// session back or correcting it to awake works as if it had been stored.
+      /// Pending records are invisible to reads and counts until then, and live only in RAM: a reboot
+      /// loses up to pendingCapacity records. DropSince() and Remark() reach all of them, so taking a
+      /// session back or correcting it to awake works as if they had been stored.
       void AddFiltered(const ActivityRecord& record);
+
+      /// Decides the oldest pending heart rate on the past alone and appends every pending record in
+      /// order. Session boundaries use this so the boundary itself is never left invisible behind an
+      /// earlier reading.
+      void FlushHeld();
 
       /// Drops every record at or after a timestamp, so a session can be taken back after the
       /// fact. Trims from the newest end, which the ring supports as cheaply as a release trims
       /// from the oldest, and does nothing to records a host has already been given: they are gone
-      /// from here by then, and a host that has stored them keeps them.
+      /// from here by then, and a host that has stored them keeps them. Whenever anything is removed,
+      /// the filter starts again from a uniform belief because its evidence cannot be subtracted.
       void DropSince(uint32_t sinceTimestamp);
 
       /// Rewrites the kind of every record at or after a timestamp that currently reads `from`, so
@@ -98,7 +109,7 @@ namespace Pinetime {
       bool AdoptRecordSize(uint8_t size) override;
 
       /// An empty log has no reason to keep room for a motion column, and the next record that
-      /// carries motion widens it again.
+      /// carries motion widens it again. Pending records and filter history are emptied as well.
       void OnCleared() override;
 
     private:
@@ -120,13 +131,18 @@ namespace Pinetime {
       /// the first Add() that carries motion.
       void Widen();
 
+      /// Resolves the oldest pending heart rate with the supplied next reading, then appends all
+      /// pending records oldest first. A zero next reading makes the decision causal.
+      void FlushPending(uint8_t next, uint32_t nextAt);
+
       uint8_t storage[ramBudget] = {};
 
       /// What AddFiltered() holds back. Touched only from the task that adds, as are DropSince()
-      /// and Remark(), so it needs no lock; the BLE side never sees it.
+      /// and Remark(), so it needs no lock; the BLE side never sees it. The oldest entry is the only
+      /// one that can carry a heart rate; later entries wait behind it without one.
       HeartRateFilter heartRateFilter;
-      ActivityRecord held;
-      bool holding = false;
+      ActivityRecord pending[pendingCapacity];
+      uint8_t pendingCount = 0;
     };
   }
 }
