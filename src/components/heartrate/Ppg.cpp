@@ -196,6 +196,15 @@ int Ppg::HeartRate() {
       return 0;
     }
     earlyEstimateTaken = true;
+    if (artifactRejection) {
+      // A coarse half-window peak is not enough evidence for a measurement nobody can see. In
+      // particular, low rates near the ROI boundary and periodic motion can look plausible here.
+      // Keep the ambient-light handling, but wait for a full window before publishing anything.
+      UpdateAlsThreshold();
+      uncertainty = 0;
+      windowStatus = WindowStatus::HeldBack;
+      return 0;
+    }
     const int hr = EarlyHeartRate();
     windowStatus = hr > 0 ? WindowStatus::Valid : WindowStatus::Invalid;
     return hr;
@@ -355,6 +364,15 @@ int Ppg::ProcessHeartRate(bool init) {
   }
 
   const float currentLocation = PeakFrequency(vReal.data(), maxPeakWidth);
+  // Continuous periodic motion can inflate every raw segment's swing and hide from the wander
+  // gate. A pulse normally carries its second harmonic, while a near-sinusoidal footstep or strap
+  // motion does not. Reject an unsupported published peak before it enters the spectral history,
+  // so it cannot keep confirming itself after the movement stops.
+  if (artifactRejection && currentLocation > 0.0f && !HasHarmonicSupport(vReal.data(), currentLocation)) {
+    const int result = InvalidWindow();
+    windowStatus = WindowStatus::Artifact;
+    return result;
+  }
   SpectrumAverage(vReal.data(), init);
   // The current window can veto the historical average: otherwise old spectra keep publishing a
   // pulse after the signal has disappeared. The finite history still ages every old spectrum out.
@@ -401,6 +419,27 @@ int Ppg::ProcessHeartRate(bool init) {
   return rtn;
 }
 
+// Whether the peak at `location` Hz carries its own second harmonic. Unverifiable means accepted:
+// when the harmonic falls outside the computable spectrum or no local maximum is found at the
+// peak, the window is let through rather than rejected on a check that could not run. The harmonic
+// search includes one bin on either side because interpolation and the window skirt can move the
+// measurable maximum away from the exact integer multiple.
+bool Ppg::HasHarmonicSupport(const float* values, float location) const {
+  const int bin = static_cast<int>(location / freqResolution + 0.5f);
+  if (bin <= 0 || 2 * bin + 1 >= spectrumLength - 1) {
+    return true;
+  }
+  const float peak = PeakNear(values, bin);
+  if (peak <= 0.0f) {
+    return true;
+  }
+  float harmonic = 0.0f;
+  for (int idx = std::max(2 * bin - 1, 1); idx <= 2 * bin + 1 && idx < spectrumLength - 1; idx++) {
+    harmonic = std::max(harmonic, values[idx]);
+  }
+  return harmonic >= artifactHarmonicThreshold * peak;
+}
+
 // Whether the window looks like movement rather than a pulse, judged on the raw samples.
 //
 // At rest the baseline under the pulse is a straight line over a window, or close to one: the LED
@@ -411,9 +450,10 @@ int Ppg::ProcessHeartRate(bool init) {
 // the steadiest segment, which stands for the pulse since movement only ever adds to a swing.
 //
 // This catches movement that shows in the baseline, not all of it: a steady walk with a snug strap
-// can put a clean, periodic footstep into the signal without moving the baseline, and nothing in
-// the signal alone tells that from a pulse. EpochReading()'s agreement over a minute is what stands
-// against that.
+// can put a clean, periodic footstep into the signal without moving the baseline. HasHarmonicSupport
+// rejects a published peak with no pulse-like harmonic, but harmonic-rich motion and motion above
+// the computable harmonic range remain ambiguous. EpochReading()'s agreement over a minute is the
+// last defense for those cases.
 bool Ppg::HasMotionArtifact() const {
   constexpr int segmentLength = dataLength / artifactSegments;
   std::array<float, artifactSegments> means {};

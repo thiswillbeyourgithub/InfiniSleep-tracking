@@ -357,9 +357,15 @@ int main() {
     CHECK(!run.readings.empty() && std::abs(run.readings.back().bpm - 100) <= 3);
   }
 
-  // Artifact rejection must cost a still wrist nothing: whatever the pulse strength, the noise or
-  // the breathing, a measurement nobody watches reads what a watched one does.
+  // Artifact rejection must cost a still wrist no settled readings: whatever the pulse strength,
+  // the noise or the breathing, a measurement nobody watches keeps the watched full-window evidence.
+  // Only the coarse half-window publication is intentionally withheld.
   printf("artifact rejection leaves a still wrist alone\n");
+  const auto settledCount = [](const Run& run) {
+    return std::count_if(run.readings.begin(), run.readings.end(), [](const Reading& reading) {
+      return reading.uncertainty < ResolutionBpm(Ppg::earlyDataLength);
+    });
+  };
   for (float amplitude : {20.0f, 200.0f, 2000.0f}) {
     for (float drift : {0.0f, 400.0f}) {
       for (float bpm : {50.0f, 72.0f, 120.0f}) {
@@ -372,10 +378,44 @@ int main() {
                watched.readings.size(),
                unwatched.readings.size(),
                unwatched.Last());
-        CHECK(unwatched.readings.size() == watched.readings.size());
+        // Unwatched mode waits for a full window instead of publishing the coarse half-window
+        // estimate. The number of settled windows must still match the watched measurement.
+        CHECK(unwatched.readings.size() <= watched.readings.size());
+        CHECK(watched.readings.size() <= unwatched.readings.size() + 1);
+        CHECK(settledCount(unwatched) == settledCount(watched));
         CHECK(unwatched.WorstError(bpm) <= 3);
       }
     }
+  }
+
+  // Continuous periodic motion from the first sample has no clean history to compare against. It
+  // also inflates every raw segment's swing, so the baseline wander gate can mask itself. A pulse
+  // waveform normally has a second harmonic; a near-sinusoidal footstep or strap motion does not.
+  // Unwatched mode must reject the motion peak and withhold its coarse estimate rather than log the
+  // motion rate.
+  printf("continuous periodic motion from startup\n");
+  for (float swing : {1200.0f, 2400.0f}) {
+    const Run run = Measure(65.0f, 50.0f, 200.0f, 10.0f, 0.0f, 0.25f, swing, 0.0f, 1e9f, 1.8f, 0.0f, true);
+    printf("  swing %4.0f continuous: %2zu readings/%2d artifacts, at 50 s = %3d bpm\n",
+           swing,
+           run.readings.size(),
+           run.artifactWindows,
+           run.Last());
+    CHECK(run.artifactWindows > 0);
+    CHECK(!run.Any());
+  }
+  // Moderate motion for which the harmonic fold-down still finds the real pulse must remain
+  // available. The gate rejects an unsupported published peak, not every window with movement.
+  {
+    const Run run = Measure(65.0f, 50.0f, 200.0f, 10.0f, 0.0f, 0.25f, 600.0f, 0.0f, 1e9f, 1.8f, 0.0f, true);
+    printf("  swing  600 continuous (fold-down still correct): %2zu readings/%2d artifacts, at 50 s = %3d bpm\n",
+           run.readings.size(),
+           run.artifactWindows,
+           run.Last());
+    CHECK(run.Any());
+    CHECK(run.artifactWindows == 0);
+    CHECK(run.WorstError(65.0f) <= 3);
+    CHECK(std::abs(run.Last() - 65) <= 3);
   }
 
   // A walk the way the sensor can see it: footsteps at 1.8 Hz over a baseline the moving arm drags
@@ -442,14 +482,14 @@ int main() {
   // Nothing on the wrist means no reading, however loud the noise. A watch that invents a number
   // here logs it as a heart rate, which is worse than showing nothing.
   printf("no pulse\n");
-  for (float noise : {10.0f, 40.0f, 200.0f}) {
-    Run run = Measure(72.0f, 20.0f, 0.0f, noise);
-    printf("  noise only %4.0f: %2zu readings\n", noise, run.readings.size());
-    CHECK(!run.Any());
-  }
-  {
-    Run run = Measure(72.0f, 20.0f, 0.0f, 0.0f);
-    printf("  flat signal: %2zu readings\n", run.readings.size());
+  for (bool rejectArtifacts : {false, true}) {
+    for (float noise : {10.0f, 40.0f, 200.0f}) {
+      Run run = Measure(72.0f, 20.0f, 0.0f, noise, 0.0f, 0.25f, 0.0f, 0.0f, 1e9f, 1.0f, 0.0f, rejectArtifacts);
+      printf("  noise only %4.0f rejection %d: %2zu readings\n", noise, rejectArtifacts, run.readings.size());
+      CHECK(!run.Any());
+    }
+    Run run = Measure(72.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.25f, 0.0f, 0.0f, 1e9f, 1.0f, 0.0f, rejectArtifacts);
+    printf("  flat signal rejection %d: %2zu readings\n", rejectArtifacts, run.readings.size());
     CHECK(!run.Any());
   }
 

@@ -38,10 +38,13 @@ namespace Pinetime {
       void Reset(bool resetDaqBuffer);
 
       /// Whether windows whose baseline moves too much against the pulse are thrown away rather than
-      /// read, see HasMotionArtifact(). Meant for measurements nobody is watching: a heart rate app
-      /// that goes blank whenever the arm moves is worse than one that briefly shows a poor number,
-      /// whereas a scheduled measurement has a minute to find a still stretch and logs nothing at all
-      /// rather than a wrong number.
+      /// read, see HasMotionArtifact() and HasHarmonicSupport(). Meant for measurements nobody is
+      /// watching: a heart rate app that goes blank whenever the arm moves is worse than one that
+      /// briefly shows a poor number, whereas a scheduled measurement has a minute to find a still
+      /// stretch and logs nothing at all rather than a wrong number. Unwatched acquisitions wait for
+      /// a full window and require harmonic support, so a pulse with no measurable second harmonic is
+      /// held back rather than risk publishing periodic motion. Harmonic-rich motion and motion whose
+      /// harmonic is above the computable spectrum remain ambiguous and are left to epoch agreement.
       void SetArtifactRejection(bool enabled) {
         artifactRejection = enabled;
       }
@@ -110,6 +113,11 @@ namespace Pinetime {
       // size of the pulse (the robustness test) passes with room to spare, while the baseline
       // excursions of an arm or a strap moving, which run to many times the pulse, do not.
       static constexpr float artifactWanderFactor = 4.0f;
+      // Minimum second-harmonic magnitude, relative to the published peak, for an unwatched window.
+      // The host regressions cover weak and strong pulses, noise, breathing, harmonics and continuous
+      // sinusoidal motion. This is deliberately conservative: failing the check costs a reading,
+      // while passing periodic motion could put a wrong rate in the activity log.
+      static constexpr float artifactHarmonicThreshold = 0.05f;
 
       // Half the frequency resolution of a window of `length` samples, in bpm, rounded up: the
       // closest a single window can pin a heart rate down.
@@ -152,6 +160,7 @@ namespace Pinetime {
       bool artifactRejection = false;
 
       bool HasMotionArtifact() const;
+      bool HasHarmonicSupport(const float* values, float location) const;
       void UpdateAlsThreshold();
       void ResetSpectralAverage();
       void ResetHeartRateAverage();
