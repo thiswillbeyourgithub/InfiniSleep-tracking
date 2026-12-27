@@ -10,8 +10,14 @@ using namespace Pinetime::Controllers;
 void HeartRateController::Update(HeartRateController::States newState,
                                  uint8_t heartRate,
                                  uint8_t uncertainty,
-                                 uint32_t /*generation*/,
+                                 uint32_t generation,
                                  uint32_t windowSerial) {
+  // A sensor cycle can finish after ClearEpochReadings(), Start() or Stop(). Its generation rejects
+  // it before it can touch either the publication or the serial floor, including after a Stop/Start
+  // pair has reopened the controller with a new generation.
+  if (generation != acquisitionGeneration) {
+    return;
+  }
   if (windowSerial < lastWindowSerial) {
     return;
   }

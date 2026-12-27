@@ -44,8 +44,12 @@ namespace {
       controller.Start();
     }
 
+    void UpdateWithGeneration(States newState, uint8_t bpm, uint8_t uncertainty, uint32_t generation, uint32_t windowSerial) {
+      controller.Update(newState, bpm, uncertainty, generation, windowSerial);
+    }
+
     void UpdateAt(States newState, uint8_t bpm, uint8_t uncertainty, uint32_t windowSerial) {
-      controller.Update(newState, bpm, uncertainty, controller.Generation(), windowSerial);
+      UpdateWithGeneration(newState, bpm, uncertainty, controller.Generation(), windowSerial);
     }
 
     void Update(States newState, uint8_t bpm, uint8_t uncertainty) {
@@ -245,6 +249,54 @@ int main() {
     f.controller.Stop();
     f.Settled(80, enough);
     CHECK(f.controller.EpochReading() == 0);
+  }
+
+  printf("An update captured before ClearEpochReadings is rejected\n");
+  {
+    Fixture f;
+    f.Update(States::NotEnoughData, 0, 0);
+    const uint32_t staleGeneration = f.controller.Generation();
+    f.controller.ClearEpochReadings();
+    CHECK(f.controller.Generation() != staleGeneration);
+    f.UpdateWithGeneration(States::Running, 80, 5, staleGeneration, 100);
+    CHECK(f.controller.State() == States::NotEnoughData);
+    CHECK(f.controller.HeartRate() == 0);
+    // The rejected serial must not move the floor against the new acquisition.
+    f.Update(States::Running, 81, 5);
+    CHECK(f.controller.HeartRate() == 81);
+  }
+
+  printf("An update captured before Start is rejected\n");
+  {
+    Fixture f;
+    f.Update(States::NotEnoughData, 0, 0);
+    const uint32_t staleGeneration = f.controller.Generation();
+    f.controller.Start();
+    CHECK(f.controller.Generation() != staleGeneration);
+    f.UpdateWithGeneration(States::Running, 90, 5, staleGeneration, 100);
+    CHECK(f.controller.State() == States::NotEnoughData);
+    CHECK(f.controller.HeartRate() == 0);
+    f.Update(States::Running, 91, 5);
+    CHECK(f.controller.HeartRate() == 91);
+  }
+
+  printf("A pre-Stop update cannot revive an acquisition after Stop and Start\n");
+  {
+    Fixture f;
+    f.Update(States::Running, 70, 5);
+    const uint32_t staleGeneration = f.controller.Generation();
+    f.controller.Stop();
+    f.UpdateWithGeneration(States::Running, 110, 5, staleGeneration, 100);
+    CHECK(f.controller.State() == States::Stopped);
+    CHECK(f.controller.HeartRate() == 0);
+    f.controller.Start();
+    f.UpdateWithGeneration(States::Running, 120, 5, staleGeneration, 101);
+    CHECK(f.controller.State() == States::NotEnoughData);
+    CHECK(f.controller.HeartRate() == 0);
+    CHECK(!f.controller.IsConverged());
+    f.Update(States::Running, 71, 5);
+    CHECK(f.controller.HeartRate() == 71);
+    CHECK(!f.controller.IsConverged());
   }
 
   printf("A watch face goes on showing the last known reading, aging as it goes\n");

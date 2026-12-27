@@ -28,6 +28,8 @@ namespace Pinetime {
         return acquisitionGeneration;
       }
 
+      /// Applies one sensor-cycle publication. A generation older than Generation() is ignored before
+      /// it can change the reading, convergence, epoch evidence or serial floor.
       void Update(States newState, uint8_t heartRate, uint8_t uncertainty, uint32_t generation, uint32_t windowSerial);
 
       void SetHeartRateTask(Applications::HeartRateTask* task);
@@ -87,8 +89,9 @@ namespace Pinetime {
       uint8_t EpochReading() const;
 
       /// Forgets the readings collected so far, so EpochReading() describes only what comes after
-      /// this call. Called at the start of every attempt of an activity epoch, so a reading from an
-      /// earlier measurement is never taken for this one's.
+      /// this call, and invalidates any sensor cycle already in flight. Called at the start of every
+      /// attempt of an activity epoch, so a reading from an earlier measurement is never taken for
+      /// this one's.
       void ClearEpochReadings() {
         acquisitionGeneration++;
         epochReadingCount = 0;
