@@ -48,7 +48,11 @@ void HeartRateService::Init() {
 int HeartRateService::OnHeartRateRequested(uint16_t attributeHandle, ble_gatt_access_ctxt* context) {
   if (attributeHandle == heartRateMeasurementHandle) {
     NRF_LOG_INFO("HEARTRATE : handle = %d", heartRateMeasurementHandle);
-    uint8_t buffer[2] = {0, heartRateController.HeartRate()}; // [0] = flags, [1] = hr value
+    uint8_t heartRate = 0;
+    if (!heartRateController.LiveHeartRate(heartRate)) {
+      return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint8_t buffer[2] = {0, heartRate}; // [0] = flags, [1] = hr value
 
     int res = os_mbuf_append(context->om, buffer, 2);
     return (res == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;

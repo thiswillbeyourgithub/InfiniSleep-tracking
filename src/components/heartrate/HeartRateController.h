@@ -38,6 +38,11 @@ namespace Pinetime {
 
       uint8_t HeartRate() const;
 
+      /// Copies the current reading to `out` only while a measurement is running and has a nonzero
+      /// value. State and value come from one locked snapshot, so a BLE reader cannot combine a
+      /// running state from one acquisition with a value from another. `out` is untouched on false.
+      bool LiveHeartRate(uint8_t& out) const;
+
       /// Half width in bpm of the spread of the readings behind HeartRate(), or 0 when there is no
       /// reading.
       ///

@@ -55,6 +55,15 @@ uint8_t HeartRateController::HeartRate() const {
   return lock.IsLocked() ? heartRate : 0;
 }
 
+bool HeartRateController::LiveHeartRate(uint8_t& out) const {
+  ControllerLock lock {mutex};
+  if (!lock.IsLocked() || state != States::Running || heartRate == 0) {
+    return false;
+  }
+  out = heartRate;
+  return true;
+}
+
 uint8_t HeartRateController::Uncertainty() const {
   ControllerLock lock {mutex};
   return lock.IsLocked() ? uncertainty : 0;

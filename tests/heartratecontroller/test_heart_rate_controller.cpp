@@ -129,6 +129,28 @@ int main() {
     CHECK(controller.State() == States::Stopped);
   }
 
+  printf("A BLE snapshot is live only while running with a value\n");
+  {
+    Fixture f;
+    uint8_t reading = 99;
+    CHECK(!f.controller.LiveHeartRate(reading));
+    CHECK(reading == 99);
+    // A coarse estimate is still the current measurement, but is not converged enough to log.
+    f.Update(States::Running, 72, 10);
+    CHECK(f.controller.LiveHeartRate(reading));
+    CHECK(reading == 72);
+    CHECK(!f.controller.IsConverged());
+    f.Update(States::Running, 0, 0);
+    reading = 99;
+    CHECK(!f.controller.LiveHeartRate(reading));
+    CHECK(reading == 99);
+    f.Update(States::Running, 72, 5);
+    f.controller.Stop();
+    reading = 99;
+    CHECK(!f.controller.LiveHeartRate(reading));
+    CHECK(reading == 99);
+  }
+
   printf("A bad window at the end of the epoch keeps the good readings before it\n");
   {
     Fixture f;
