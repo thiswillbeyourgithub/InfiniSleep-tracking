@@ -298,6 +298,60 @@ int main() {
     CHECK(run.WorstError(bpm) <= 3);
   }
 
+  // A harmonic of a rate below the 40 bpm minimum can otherwise look like a valid rate. These are
+  // synthetic counterexamples, not a claim that every possible below-minimum signal is separable at
+  // this window length: the tested harmonic families must stay silent rather than publish a doubled
+  // rate, while valid low rates keep their full-window accuracy and availability.
+  printf("below-minimum rates and low-rate harmonic controls\n");
+  for (float harmonic : {0.25f, 1.0f, 3.0f}) {
+    for (float noise : {0.0f, 10.0f, 40.0f}) {
+      for (float amplitude : {20.0f, 60.0f, 200.0f, 600.0f, 2000.0f}) {
+        for (float bpm : {32.0f, 33.0f, 38.0f, 39.0f}) {
+          const Run run = Measure(bpm, 30.0f, amplitude, noise, 0.0f, harmonic);
+          if (run.Any()) {
+            printf("  BELOW harmonic %.2f noise %.0f amplitude %.0f bpm %.0f: %zu readings, first %d, worst %d\n",
+                   harmonic,
+                   noise,
+                   amplitude,
+                   bpm,
+                   run.readings.size(),
+                   run.First(),
+                   run.WorstError(bpm));
+          }
+          CHECK(!run.Any());
+        }
+      }
+    }
+  }
+  for (float bpm : {40.0f, 41.0f, 42.0f, 45.0f, 48.0f}) {
+    for (float amplitude : {20.0f, 60.0f, 200.0f, 600.0f, 2000.0f}) {
+      const Run run = Measure(bpm, 30.0f, amplitude, 10.0f);
+      if (amplitude >= 200.0f) {
+        CHECK(run.Any());
+        CHECK(run.FirstAt() > 0.0f && run.FirstAt() <= latencyLimit);
+      }
+      if (run.Any()) {
+        CHECK(run.WorstError(bpm) <= 3);
+        CHECK(run.Honest(bpm));
+      }
+    }
+  }
+  for (float harmonic : {1.0f, 2.0f, 3.0f}) {
+    for (float bpm : {40.0f, 42.0f, 45.0f, 48.0f}) {
+      const Run run = Measure(bpm, 30.0f, 200.0f, 0.0f, 0.0f, harmonic);
+      printf("  valid low rate %.0f bpm harmonic %.0f: %zu readings, first %d, last %d, worst %d\n",
+             bpm,
+             harmonic,
+             run.readings.size(),
+             run.First(),
+             run.Last(),
+             run.WorstError(bpm));
+      CHECK(run.Any());
+      CHECK(run.WorstError(bpm) <= 3);
+      CHECK(run.Honest(bpm));
+    }
+  }
+
   // Bright steady light is not a change in ambient light. The ALS register exposes 17 bits, so
   // values above 16 bits must not wrap the threshold and reset every sample forever.
   printf("steady bright ambient light\n");

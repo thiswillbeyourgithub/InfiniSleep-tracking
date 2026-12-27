@@ -123,6 +123,17 @@ namespace {
     return peak;
   }
 
+  // Highest magnitude within a bin of `center`, including a rising or falling skirt. A merged
+  // fundamental and harmonic need not contain a local maximum, so this is intentionally different
+  // from PeakNear().
+  float MaxNear(const float* data, int center) {
+    float maximum = 0.0f;
+    for (int idx = std::max(center - 1, 1); idx <= center + 1 && idx < Ppg::spectrumLength - 1; idx++) {
+      maximum = std::max(maximum, data[idx]);
+    }
+    return maximum;
+  }
+
   void Detrend(std::array<float, Ppg::dataLength>& signal, int size) {
     float offset = signal.front();
     float slope = (signal.at(size - 1) - offset) / static_cast<float>(size - 1);
@@ -282,7 +293,7 @@ void Ppg::ComputeSpectrum(uint16_t length) {
 
 // Locates the heart rate in the current spectrum. Returns its frequency (Hz), or 0 when the
 // spectrum holds no single clean peak inside the plausible range. Clobbers vImag.
-float Ppg::PeakFrequency(const float* values, float maxWidth) {
+float Ppg::PeakFrequency(const float* values, float maxWidth, bool early) {
   float location = 0.0f;
   float peakWidth = 0.0f;
   const int top = SpectrumArgMax(values, hrROIbegin, hrROIend);
@@ -296,10 +307,53 @@ float Ppg::PeakFrequency(const float* values, float maxWidth) {
     // is reported doubled. So the search ends below the harmonic. A real peak at half the strongest
     // frequency identifies the lower one as the heart rate only when the strongest has no significant
     // harmonic of its own. That guard keeps a real 120 bpm pulse with a 60 bpm arm swing at 120.
+    //
+    // The same reasoning applies below minHR, but there the lower peak must not become a reading:
+    // fold to it and let the range check reject it. Half-window spectra are wider and can merge the
+    // fundamental and harmonic into one skirt, so their ambiguous cases are held back instead.
+    // These are conservative evidence checks, not a claim that every below-minimum signal can be
+    // identified at this resolution.
+    const bool fullWindow = !early;
     float searchEnd = static_cast<float>(hrROIend);
-    const float fundamental = top >= 2 * hrROIbegin ? PeakNear(values, (top + 1) / 2) : 0.0f;
+    const int halfBin = (top + 1) / 2;
+    const float fundamental = top >= 2 * hrROIbegin ? PeakNear(values, halfBin) : 0.0f;
     const float secondHarmonic = PeakNear(values, 2 * top);
-    if (fundamental >= fundamentalThreshold * max && secondHarmonic < secondHarmonicThreshold * max) {
+    const float halfMax = MaxNear(values, halfBin);
+    const bool halfFrequencyBelowMinimum = top < 2.0f * minHR / freqResolution;
+
+    // A below-minimum fundamental with only skirt evidence must not be published as its harmonic.
+    if (fullWindow && halfFrequencyBelowMinimum && fundamental > 0.0f && fundamental < fundamentalThreshold * max &&
+        halfMax >= artifactHarmonicThreshold * max) {
+      return 0.0f;
+    }
+    // At low SNR, or below the supported fundamental range, a weak local peak plus a substantial
+    // half-frequency skirt is ambiguous. Reject it when the next harmonic does not resolve it.
+    if (fullWindow && (signalToNoiseRatio < 2.0f * signalToNoiseThreshold || halfFrequencyBelowMinimum) &&
+        top >= 2 * hrROIbegin && top <= lowHarmonicMaxBin && halfMax >= artifactHarmonicThreshold * max &&
+        fundamental < fundamentalThreshold * max && secondHarmonic < lowSkirtHarmonicThreshold * max) {
+      return 0.0f;
+    }
+
+    const bool secondHarmonicComputable = 2 * top + 1 < spectrumLength - 1;
+    if (early && secondHarmonicComputable && secondHarmonic < secondHarmonicThreshold * max &&
+        (halfFrequencyBelowMinimum || fundamental < fundamentalThreshold * max)) {
+      return 0.0f;
+    }
+    // A merged early skirt can have no local half-frequency maximum at all. MaxNear() still sees
+    // its energy; withhold the coarse estimate rather than turning that energy into a doubled rate.
+    if (early && top >= earlyHarmonicMinBin && top <= lowHarmonicMaxBin && fundamental == 0.0f &&
+        secondHarmonic < earlySkirtHarmonicThreshold * max &&
+        (halfFrequencyBelowMinimum || halfMax >= fundamentalThreshold * max)) {
+      return 0.0f;
+    }
+
+    const bool weakLowFundamental = fullWindow && top <= weakLowFundamentalMaxBin && fundamental > 0.0f &&
+                                    fundamental < fundamentalThreshold * max && secondHarmonic < secondHarmonicThreshold * max;
+    bool foldedLowFundamental = false;
+    if ((fundamental >= fundamentalThreshold * max &&
+         (secondHarmonic < secondHarmonicThreshold * max || halfFrequencyBelowMinimum)) ||
+        weakLowFundamental) {
+      foldedLowFundamental = fullWindow;
       max = fundamental;
       searchEnd = 0.75f * static_cast<float>(top);
     } else if (secondHarmonic > 0.0f) {
@@ -317,6 +371,12 @@ float Ppg::PeakFrequency(const float* values, float maxWidth) {
                           searchEnd,
                           spectrum.size());
     location *= freqResolution;
+    // Interpolation can move a below-minimum partner just across the boundary. Half a bin is the
+    // resolution floor, so do not turn that boundary error into a valid low reading. Valid rates
+    // above this branch's strongest-peak limit are not affected by this conservative margin.
+    if (foldedLowFundamental && halfFrequencyBelowMinimum && location < minHR + freqResolution / 2.0f) {
+      location = 0.0f;
+    }
   }
   // Peak too wide? (broad spectrum noise or large, rapid HR change)
   if (peakWidth > maxWidth) {
@@ -341,7 +401,9 @@ int Ppg::EarlyHeartRate() {
   // replaces it rather than averaging itself with it.
   resetSpectralAvg = true;
   // Half the samples spread the peak over twice the bins, which the width limit has to allow for.
-  const float location = PeakFrequency(spectrum.data(), maxPeakWidth * static_cast<float>(dataLength) / static_cast<float>(earlyDataLength));
+  const float location = PeakFrequency(spectrum.data(),
+                                       maxPeakWidth * static_cast<float>(dataLength) / static_cast<float>(earlyDataLength),
+                                       true);
   // Arm ambient light rejection now rather than seconds from now, when the full window lands.
   UpdateAlsThreshold();
   if (location == 0.0f) {
@@ -363,7 +425,7 @@ int Ppg::ProcessHeartRate(bool init) {
     return result;
   }
 
-  const float currentLocation = PeakFrequency(vReal.data(), maxPeakWidth);
+  const float currentLocation = PeakFrequency(vReal.data(), maxPeakWidth, false);
   // Continuous periodic motion can inflate every raw segment's swing and hide from the wander
   // gate. A pulse normally carries its second harmonic, while a near-sinusoidal footstep or strap
   // motion does not. Reject an unsupported published peak before it enters the spectral history,
@@ -379,7 +441,7 @@ int Ppg::ProcessHeartRate(bool init) {
   if (currentLocation == 0.0f) {
     return InvalidWindow();
   }
-  float location = PeakFrequency(spectrum.data(), maxPeakWidth);
+  float location = PeakFrequency(spectrum.data(), maxPeakWidth, false);
   if (location == 0.0f) {
     return InvalidWindow();
   }
@@ -433,10 +495,7 @@ bool Ppg::HasHarmonicSupport(const float* values, float location) const {
   if (peak <= 0.0f) {
     return true;
   }
-  float harmonic = 0.0f;
-  for (int idx = std::max(2 * bin - 1, 1); idx <= 2 * bin + 1 && idx < spectrumLength - 1; idx++) {
-    harmonic = std::max(harmonic, values[idx]);
-  }
+  const float harmonic = MaxNear(values, 2 * bin);
   return harmonic >= artifactHarmonicThreshold * peak;
 }
 

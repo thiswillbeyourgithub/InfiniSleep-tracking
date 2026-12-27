@@ -80,6 +80,18 @@ namespace Pinetime {
       // fundamental in its own right, so do not fold it down to half its frequency. The arm-swing
       // cases have about 0.19 here; the doubled 65 bpm peak has about 0.001.
       static constexpr float secondHarmonicThreshold = 0.12f;
+      // A low-frequency skirt can hide a fundamental even when PeakNear() finds no local maximum.
+      // These limits are deliberately separate: the half-window spectrum is wider and needs the
+      // more conservative early guard, while the full-window guard must not reject a transitioning
+      // two-peak spectrum merely because its old and new rates are both present.
+      static constexpr float lowSkirtHarmonicThreshold = 0.30f;
+      static constexpr float earlySkirtHarmonicThreshold = 0.35f;
+      // Bin limits for the low-rate ambiguity guards. At 10 Hz with 64 samples, bin 11 is about
+      // 103 bpm. The weak-fold limit stays one bin lower so a transitioning 60 to 100 bpm spectrum
+      // is not reinterpreted as a steady low-rate harmonic family.
+      static constexpr int lowHarmonicMaxBin = 11;
+      static constexpr int earlyHarmonicMinBin = 7;
+      static constexpr int weakLowFundamentalMaxBin = 10;
       // Consecutive windows a peak an octave away from the current reading (twice or half of it)
       // has to hold before it replaces the reading. A heart rate does not double in a few seconds,
       // a harmonic or an arm swing winning a window or two does.
@@ -168,7 +180,9 @@ namespace Pinetime {
       int ProcessHeartRate(bool init);
       int EarlyHeartRate();
       void ComputeSpectrum(uint16_t length);
-      float PeakFrequency(const float* values, float maxWidth);
+      // early selects the conservative half-window policy; full windows use the low-fundamental
+      // fold and ambiguity guards. The two modes intentionally share the peak search, not policy.
+      float PeakFrequency(const float* values, float maxWidth, bool early);
       float HeartRateAverage(float hr);
       void SpectrumAverage(const float* data, bool reset);
     };
