@@ -18,7 +18,11 @@ void Battery::ReadPowerState() {
   const bool wasPowerPresent = isPowerPresent;
   isCharging = (nrf_gpio_pin_read(PinMap::Charging) == 0);
   isPowerPresent = (nrf_gpio_pin_read(PinMap::PowerPresent) == 0);
-  if (isPowerPresent != wasPowerPresent) {
+  // The first sample starts a discharge even when the pin was already absent at boot. Treating
+  // the initial false value as a real previous state would skip learning after every reboot on
+  // battery, including when a credible termination and curve were restored from flash.
+  if (!powerStateInitialized || isPowerPresent != wasPowerPresent) {
+    powerStateInitialized = true;
     OnPowerChanged();
   }
 

@@ -88,6 +88,9 @@ namespace Pinetime {
       bool isFull = false;
       bool isCharging = false;
       bool isPowerPresent = false;
+      /// The first read is an initialization, not evidence that power was previously absent.
+      /// Without this, booting on battery never arms the discharge curve until another unplug.
+      bool powerStateInitialized = false;
       bool firstMeasurement = true;
 
       void SaadcInit();
