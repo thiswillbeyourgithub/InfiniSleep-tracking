@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 
 namespace Pinetime {
   namespace Drivers {
@@ -19,14 +20,23 @@ namespace Pinetime {
         disableCalls++;
       }
 
-      PackedHrsAls ReadHrsAls() {
+      bool ReadHrsAls(PackedHrsAls& out) {
         readCalls++;
-        return {1000, 2000};
+        const bool success = readResults.empty() ? true : readResults.front();
+        if (!readResults.empty()) {
+          readResults.pop_front();
+        }
+        if (!success) {
+          return false;
+        }
+        out = {1000, 2000};
+        return true;
       }
 
       int enableCalls = 0;
       int disableCalls = 0;
       int readCalls = 0;
+      std::deque<bool> readResults;
     };
   }
 }

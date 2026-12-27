@@ -182,6 +182,38 @@ namespace {
     CHECK(TestPpg::HeartRateCalls() == 4);
     CHECK((TestPpg::ArtifactRejection() == std::vector<bool> {true, true, true, true}));
   }
+
+  void FailedAcquisitionInvalidatesWithoutReadingPpg() {
+    std::printf("a failed sensor read invalidates the old value without processing PPG data\n");
+    ResetDoubles();
+    Hrs3300 sensor;
+    sensor.readResults = {true, false};
+    HeartRateController controller;
+    HeartRateTask task(sensor, controller);
+    task.Start();
+
+    Message(HeartRateTask::Messages::StartMeasurement);
+    Sample(Ppg::WindowStatus::Valid, 72, 5, 51);
+    Timeout();
+    RunWork(task);
+
+    CHECK(sensor.readCalls == 2);
+    CHECK(TestPpg::HeartRateCalls() == 1);
+    CHECK(TestPpg::UnexpectedReads() == 0);
+    CHECK(controller.updates.size() == 2);
+    if (controller.updates.size() == 2) {
+      CHECK(controller.updates[0].state == HeartRateController::States::Running);
+      CHECK(controller.updates[0].heartRate == 72);
+      CHECK(controller.updates[0].uncertainty == 5);
+      CHECK(controller.updates[1].state == HeartRateController::States::NotEnoughData);
+      CHECK(controller.updates[1].heartRate == 0);
+      CHECK(controller.updates[1].uncertainty == 0);
+      for (const auto& update : controller.updates) {
+        CHECK(update.generation == controller.generation);
+        CHECK(update.windowSerial == 51);
+      }
+    }
+  }
 }
 
 int main() {
@@ -189,6 +221,7 @@ int main() {
   PushMessageUsesTaskApiAndHandlesFailure();
   QueueCreationFailureIsHandled();
   PublicationCarriesGenerationAndWindowSerial();
+  FailedAcquisitionInvalidatesWithoutReadingPpg();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

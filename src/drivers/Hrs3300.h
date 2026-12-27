@@ -37,14 +37,15 @@ namespace Pinetime {
       void Init();
       void Enable();
       void Disable();
-      PackedHrsAls ReadHrsAls();
+      /// Reads one sample, returning false and leaving `out` untouched when TWI fails.
+      bool ReadHrsAls(PackedHrsAls& out);
 
     private:
       TwiMaster& twiMaster;
       uint8_t twiAddress;
 
-      void WriteRegister(uint8_t reg, uint8_t data);
-      uint8_t ReadRegister(uint8_t reg);
+      TwiMaster::ErrorCodes WriteRegister(uint8_t reg, uint8_t data);
+      bool ReadRegister(uint8_t reg, uint8_t& value);
     };
   }
 }

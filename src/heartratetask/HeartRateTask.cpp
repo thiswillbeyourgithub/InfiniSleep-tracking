@@ -77,7 +77,13 @@ void HeartRateTask::Work() {
     // resume the wearer's measurement. The state check keeps that preserved request from reading the
     // disabled sensor once more on the way to sleep.
     if (state == States::Running && measurementStarted) {
-      auto sensorData = heartRateSensor.ReadHrsAls();
+      Drivers::Hrs3300::PackedHrsAls sensorData {};
+      if (!heartRateSensor.ReadHrsAls(sensorData)) {
+        // No sample means no new PPG window. Invalidate the old publication rather than decoding
+        // an untouched buffer or leaving its previous value marked as live.
+        controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0, 0, generation, ppg.WindowSerial());
+        continue;
+      }
       int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
       if (ambient > 0) {
         ppg.Reset(true);
