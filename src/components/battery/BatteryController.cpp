@@ -83,10 +83,10 @@ void Battery::Flush() {
   taskEXIT_CRITICAL();
 
   const bool written = Pinetime::Utility::WriteFileAtomically(*fs,
-                                                               learnedCurvePath,
-                                                               temporaryLearnedCurvePath,
-                                                               reinterpret_cast<const uint8_t*>(&file),
-                                                               sizeof(file));
+                                                              learnedCurvePath,
+                                                              temporaryLearnedCurvePath,
+                                                              reinterpret_cast<const uint8_t*>(&file),
+                                                              sizeof(file));
 
   taskENTER_CRITICAL();
   if (!written) {

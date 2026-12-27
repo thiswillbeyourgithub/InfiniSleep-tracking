@@ -14,19 +14,19 @@ using Pinetime::System::SystemTask;
 
 static int failures = 0;
 
-#define CHECK(cond)                                                                                                            \
-  do {                                                                                                                         \
-    if (!(cond)) {                                                                                                             \
-      printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                                                               \
-      failures++;                                                                                                              \
-    }                                                                                                                          \
+#define CHECK(cond)                                                                                                                        \
+  do {                                                                                                                                     \
+    if (!(cond)) {                                                                                                                         \
+      printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                                                                             \
+      failures++;                                                                                                                          \
+    }                                                                                                                                      \
   } while (0)
 
 namespace BatteryControllerTest {
   constexpr const char* curvePath = "/battery_curve.dat";
-  constexpr int fullChargeRaw = 896;  // 4200 mV through the watch's divider and ADC
-  constexpr int higherTerminationRaw = 912;  // 4275 mV
-  constexpr int restingRaw = 832;  // 3900 mV
+  constexpr int fullChargeRaw = 896;        // 4200 mV through the watch's divider and ADC
+  constexpr int higherTerminationRaw = 912; // 4275 mV
+  constexpr int restingRaw = 832;           // 3900 mV
 
   inline void ResetHardware() {
     TestClock::Ticks() = 0;

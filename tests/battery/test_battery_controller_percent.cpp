@@ -3,9 +3,9 @@
 using namespace BatteryControllerTest;
 
 namespace {
-  constexpr int highRaw = 811;  // about 3804 mV and 40 percent on the reference curve
-  constexpr int dipRaw = 798;  // 3740 mV and 22 percent
-  constexpr int chargedRaw = 832;  // 3900 mV and 65 percent
+  constexpr int highRaw = 811;    // about 3804 mV and 40 percent on the reference curve
+  constexpr int dipRaw = 798;     // 3740 mV and 22 percent
+  constexpr int chargedRaw = 832; // 3900 mV and 65 percent
 
   uint8_t ComputedPercent(const Fixture& fixture) {
     // These fixtures have no credible termination, so the controller's curve is untrained and its

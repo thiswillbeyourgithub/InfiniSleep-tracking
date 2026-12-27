@@ -10,7 +10,8 @@ struct nrfx_saadc_config_t {
   int unused;
 };
 
-#define NRFX_SAADC_DEFAULT_CONFIG {0}
+#define NRFX_SAADC_DEFAULT_CONFIG                                                                                                          \
+  { 0 }
 
 constexpr int NRF_SAADC_RESISTOR_DISABLED = 0;
 constexpr int NRF_SAADC_GAIN1_4 = 0;
@@ -37,6 +38,7 @@ constexpr int NRFX_SAADC_EVT_DONE = 1;
 
 struct nrfx_saadc_evt_t {
   int type;
+
   struct {
     struct {
       nrf_saadc_value_t* p_buffer;
@@ -100,9 +102,9 @@ namespace TestSaadc {
 }
 
 #ifndef APP_ERROR_CHECK
-  #define APP_ERROR_CHECK(code)                                                                                                              \
-    do {                                                                                                                                     \
-      TestSaadc::RecordError((code));                                                                                                        \
+  #define APP_ERROR_CHECK(code)                                                                                                            \
+    do {                                                                                                                                   \
+      TestSaadc::RecordError((code));                                                                                                      \
     } while (0)
 #endif
 
