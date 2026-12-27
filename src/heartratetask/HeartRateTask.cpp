@@ -5,12 +5,22 @@
 
 using namespace Pinetime::Applications;
 
+namespace {
+  // The sensor needs 100 milliseconds to settle after power changes. FreeRTOS ticks are not
+  // milliseconds on the watch, so convert once and share the delay between both power transitions.
+  constexpr TickType_t sensorSettleDelay = pdMS_TO_TICKS(100);
+}
+
 HeartRateTask::HeartRateTask(Drivers::Hrs3300& heartRateSensor, Controllers::HeartRateController& controller)
   : heartRateSensor {heartRateSensor}, controller {controller} {
 }
 
 void HeartRateTask::Start() {
-  messageQueue = xQueueCreate(10, 1);
+  messageQueue = xQueueCreate(10, sizeof(Messages));
+  if (messageQueue == nullptr) {
+    APP_ERROR_HANDLER(NRF_ERROR_NO_MEM);
+    return;
+  }
   controller.SetHeartRateTask(this);
 
   if (pdPASS != xTaskCreate(HeartRateTask::Process, "Heartrate", 500, this, 0, &taskHandle)) {
@@ -26,15 +36,11 @@ void HeartRateTask::Process(void* instance) {
 void HeartRateTask::Work() {
   while (true) {
     Messages msg;
-    uint32_t delay;
-    if (state == States::Running) {
-      if (measurementStarted) {
-        delay = ppg.deltaTms;
-      } else {
-        delay = 100;
-      }
-    } else {
-      delay = portMAX_DELAY;
+    // Only a running measurement needs a sampling timeout. Otherwise sleep until a message arrives:
+    // polling while idle wastes power, and ppg.deltaTms is milliseconds rather than FreeRTOS ticks.
+    TickType_t delay = portMAX_DELAY;
+    if (state == States::Running && measurementStarted) {
+      delay = pdMS_TO_TICKS(ppg.deltaTms);
     }
 
     if (xQueueReceive(messageQueue, &msg, delay)) {
@@ -67,7 +73,10 @@ void HeartRateTask::Work() {
     }
 
     const uint32_t generation = controller.Generation();
-    if (measurementStarted) {
+    // GoToSleep powers the sensor down but deliberately leaves measurementStarted set, so WakeUp can
+    // resume the wearer's measurement. The state check keeps that preserved request from reading the
+    // disabled sensor once more on the way to sleep.
+    if (state == States::Running && measurementStarted) {
       auto sensorData = heartRateSensor.ReadHrsAls();
       int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
       if (ambient > 0) {
@@ -100,19 +109,27 @@ void HeartRateTask::Work() {
 }
 
 void HeartRateTask::PushMessage(HeartRateTask::Messages msg) {
-  BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-  xQueueSendFromISR(messageQueue, &msg, &xHigherPriorityTaskWoken);
-  portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+  // Every caller is a task: the display, SystemTask, or the controller on their behalf. Using the
+  // ISR API here corrupts the queue bookkeeping on some FreeRTOS ports.
+  if (messageQueue == nullptr) {
+    APP_ERROR_HANDLER(NRF_ERROR_NO_MEM);
+    return;
+  }
+  if (xQueueSend(messageQueue, &msg, portMAX_DELAY) != pdPASS) {
+    // A full queue cannot fail with an infinite wait. Reaching this branch therefore means the
+    // queue or scheduler is broken; continuing would silently lose a start, stop, sleep or wake.
+    APP_ERROR_HANDLER(NRF_ERROR_NO_MEM);
+  }
 }
 
 void HeartRateTask::StartMeasurement() {
   heartRateSensor.Enable();
   ppg.Reset(true);
-  vTaskDelay(100);
+  vTaskDelay(sensorSettleDelay);
 }
 
 void HeartRateTask::StopMeasurement() {
   heartRateSensor.Disable();
   ppg.Reset(true);
-  vTaskDelay(100);
+  vTaskDelay(sensorSettleDelay);
 }
