@@ -8,6 +8,7 @@
 #include <host/ble_hs.h>
 #include <host/ble_hs_id.h>
 #include <host/util/util.h>
+#include <nimble/nimble_port.h>
 #include <controller/ble_ll.h>
 #include <controller/ble_hw.h>
 #include <services/gap/ble_svc_gap.h>
@@ -39,6 +40,7 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     dateTimeController {dateTimeController},
     spiNorFlash {spiNorFlash},
     fs {fs},
+    bondStorage {fs},
     dfuService {systemTask, bleController, spiNorFlash},
 
     currentTimeClient {dateTimeController},
@@ -55,6 +57,7 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     eventLogService {*this, eventLogProvider, logSlots},
     fsService {systemTask, fs},
     serviceDiscovery({&currentTimeClient, &alertNotificationClient}) {
+  ble_npl_event_init(&bondPersistEvent, &NimbleController::OnBondPersistEvent, this);
 }
 
 void nimble_on_reset(int reason) {
@@ -239,7 +242,7 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       NRF_LOG_INFO("disconnect reason=%d", event->disconnect.reason);
 
       if (event->disconnect.conn.sec_state.bonded) {
-        PersistBond(event->disconnect.conn);
+        ScheduleBondPersist(event->disconnect.conn);
       }
 
       currentTimeClient.Reset();
@@ -274,17 +277,18 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       NRF_LOG_INFO("encryption change event; status=%0X ", event->enc_change.status);
 
       if (event->enc_change.status == 0) {
-        struct ble_gap_conn_desc desc;
-        ble_gap_conn_find(event->enc_change.conn_handle, &desc);
-        if (desc.sec_state.bonded) {
-          PersistBond(desc);
-        }
+        struct ble_gap_conn_desc desc = {};
+        if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0) {
+          if (desc.sec_state.bonded) {
+            ScheduleBondPersist(desc);
+          }
 
-        NRF_LOG_INFO("new state: encrypted=%d authenticated=%d bonded=%d key_size=%d",
-                     desc.sec_state.encrypted,
-                     desc.sec_state.authenticated,
-                     desc.sec_state.bonded,
-                     desc.sec_state.key_size);
+          NRF_LOG_INFO("new state: encrypted=%d authenticated=%d bonded=%d key_size=%d",
+                       desc.sec_state.encrypted,
+                       desc.sec_state.authenticated,
+                       desc.sec_state.bonded,
+                       desc.sec_state.key_size);
+        }
       }
       break;
 
@@ -333,7 +337,7 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       }
       break;
 
-    case BLE_GAP_EVENT_SUBSCRIBE:
+    case BLE_GAP_EVENT_SUBSCRIBE: {
       NRF_LOG_INFO("Subscribe event; conn_handle=%d attr_handle=%d "
                    "reason=%d prevn=%d curn=%d previ=%d curi=???\n",
                    event->subscribe.conn_handle,
@@ -359,7 +363,14 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
         activityLogService.UnsubscribeNotification(event->subscribe.attr_handle);
         eventLogService.UnsubscribeNotification(event->subscribe.attr_handle);
       }
-      break;
+
+      // NimBLE updates the CCCD after emitting this event. Deferring the save keeps a reboot
+      // while connected from losing a subscription that was just acknowledged by the phone.
+      struct ble_gap_conn_desc desc = {};
+      if (ble_gap_conn_find(event->subscribe.conn_handle, &desc) == 0 && desc.sec_state.bonded) {
+        ScheduleBondPersist(desc);
+      }
+    } break;
 
     case BLE_GAP_EVENT_MTU:
       NRF_LOG_INFO("MTU Update event; conn_handle=%d cid=%d mtu=%d", event->mtu.conn_handle, event->mtu.channel_id, event->mtu.value);
@@ -372,10 +383,13 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
        * convenience: just throw away the old bond and accept the new link.
        */
 
-      /* Delete the old bond. */
-      struct ble_gap_conn_desc desc;
-      ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc);
-      ble_store_util_delete_peer(&desc.peer_id_addr);
+      /* Delete the old bond from RAM and flash. The flash deletion is deferred with the save so
+       * a reset during re-pairing cannot resurrect the keys the phone has just replaced. */
+      struct ble_gap_conn_desc desc = {};
+      if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+        ble_store_util_delete_peer(&desc.peer_id_addr);
+        ScheduleBondDelete();
+      }
 
       /* Return BLE_GAP_REPEAT_PAIRING_RETRY to indicate that the host should
        * continue with the pairing operation.
@@ -447,101 +461,130 @@ void NimbleController::DisableRadio() {
   }
 }
 
-void NimbleController::PersistBond(struct ble_gap_conn_desc& desc) {
-  union ble_store_key key;
-  union ble_store_value our_sec, peer_sec, peer_cccd_set[MYNEWT_VAL(BLE_STORE_MAX_CCCDS)] = {0};
-  int rc;
+void NimbleController::ScheduleBondPersist(const struct ble_gap_conn_desc& desc) {
+  bondPeerAddr = desc.peer_id_addr;
+  bondConnHandle = desc.conn_handle;
+  bondPersistPending = true;
+  QueueBondEvent();
+}
 
-  memset(&key, 0, sizeof key);
-  memset(&our_sec, 0, sizeof our_sec);
-  key.sec.peer_addr = desc.peer_id_addr;
-  rc = ble_store_read_our_sec(&key.sec, &our_sec.sec);
+void NimbleController::ScheduleBondDelete() {
+  bondDeletePending = true;
+  QueueBondEvent();
+}
 
-  if (memcmp(&our_sec.sec, &bondId, sizeof bondId) == 0) {
-    return;
-  }
-
-  memcpy(&bondId, &our_sec.sec, sizeof bondId);
-
-  memset(&key, 0, sizeof key);
-  memset(&peer_sec, 0, sizeof peer_sec);
-  key.sec.peer_addr = desc.peer_id_addr;
-  rc += ble_store_read_peer_sec(&key.sec, &peer_sec.sec);
-
-  if (rc == 0) {
-    memset(&key, 0, sizeof key);
-    key.cccd.peer_addr = desc.peer_id_addr;
-    // idx is the position among this peer's entries only, so reading stops at the first miss
-    // rather than at the store's total count. That total counts every peer, and upstream also
-    // asked for index peer_count on every pass instead of i, which never matched: every
-    // subscription was saved as zeroes, so after a reboot the watch no longer knew the phone
-    // had asked for Service Changed, and could never tell it that its services had moved.
-    int peer_count = 0;
-    while (peer_count < MYNEWT_VAL(BLE_STORE_MAX_CCCDS)) {
-      key.cccd.idx = peer_count;
-      if (ble_store_read_cccd(&key.cccd, &peer_cccd_set[peer_count].cccd) != 0) {
-        break;
-      }
-      peer_count++;
-    }
-
-    /* Wakeup Spi and SpiNorFlash before accessing the file system
-     * This should be fixed in the FS driver
-     */
-    systemTask.PushMessage(Pinetime::System::Messages::DisableSleeping);
-
-    // This isn't quite correct
-    // SystemTask could receive EnableSleeping right after passing this check
-    // We need some guarantee that the SystemTask has processed the above message
-    // before we can continue
-    while (!systemTask.IsSleepDisabled()) {
-      vTaskDelay(pdMS_TO_TICKS(5));
-    }
-
-    lfs_file_t file_p;
-
-    // Truncated because the file now outlives a boot (see RestoreBond), so a shorter
-    // subscription list must not leave the end of a longer one behind it.
-    rc = fs.FileOpen(&file_p, "/bond.dat", LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC);
-    if (rc == 0) {
-      fs.FileWrite(&file_p, reinterpret_cast<uint8_t*>(&our_sec.sec), sizeof our_sec);
-      fs.FileWrite(&file_p, reinterpret_cast<uint8_t*>(&peer_sec.sec), sizeof peer_sec);
-      fs.FileWrite(&file_p, reinterpret_cast<const uint8_t*>(&peer_count), 1);
-      for (int i = 0; i < peer_count; i++) {
-        fs.FileWrite(&file_p, reinterpret_cast<uint8_t*>(&peer_cccd_set[i].cccd), sizeof(struct ble_store_value_cccd));
-      }
-      fs.FileClose(&file_p);
-    }
-    systemTask.PushMessage(Pinetime::System::Messages::EnableSleeping);
+void NimbleController::QueueBondEvent() {
+  // A single event coalesces a pairing, its subscriptions and the following disconnect into one
+  // flash write. The event queue already rejects a second put while this event is queued.
+  if (!ble_npl_event_is_queued(&bondPersistEvent)) {
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &bondPersistEvent);
   }
 }
 
-void NimbleController::RestoreBond() {
-  lfs_file_t file_p;
-  union ble_store_value sec, cccd;
-  uint8_t peer_count = 0;
+void NimbleController::OnBondPersistEvent(struct ble_npl_event* event) {
+  auto* controller = static_cast<NimbleController*>(ble_npl_event_get_arg(event));
 
-  if (fs.FileOpen(&file_p, "/bond.dat", LFS_O_RDONLY) == 0) {
-    memset(&sec, 0, sizeof sec);
-    fs.FileRead(&file_p, reinterpret_cast<uint8_t*>(&sec.sec), sizeof sec);
-    ble_store_write_our_sec(&sec.sec);
+  if (controller->bondDeletePending) {
+    controller->bondDeletePending = false;
+    controller->WakeFlashForBond();
+    controller->bondStorage.Delete();
+    controller->ReleaseFlashForBond();
+  }
 
-    memset(&sec, 0, sizeof sec);
-    fs.FileRead(&file_p, reinterpret_cast<uint8_t*>(&sec.sec), sizeof sec);
-    ble_store_write_peer_sec(&sec.sec);
-
-    fs.FileRead(&file_p, &peer_count, 1);
-    for (int i = 0; i < peer_count; i++) {
-      fs.FileRead(&file_p, reinterpret_cast<uint8_t*>(&cccd.cccd), sizeof(struct ble_store_value_cccd));
-      ble_store_write_cccd(&cccd.cccd);
+  if (controller->bondPersistPending) {
+    controller->bondPersistPending = false;
+    ble_addr_t peerAddr = controller->bondPeerAddr;
+    struct ble_gap_conn_desc desc = {};
+    // A first pairing can install the peer's identity address only after the GAP callback. Read
+    // the live connection now that NimBLE has stored the keys; a disconnect has no live connection
+    // left, so its saved descriptor remains the fallback.
+    if (ble_gap_conn_find(controller->bondConnHandle, &desc) == 0) {
+      if (!desc.sec_state.bonded) {
+        return;
+      }
+      peerAddr = desc.peer_id_addr;
     }
+    controller->PersistBond(peerAddr);
+  }
+}
 
-    fs.FileClose(&file_p);
-    // Kept rather than deleted, as upstream did. Deleted, the bond lived only in RAM until the
-    // phone next connected and PersistBond wrote it back, so a second reboot before then (a
-    // firmware update, a flat battery, a crash) forgot the phone. The phone still offered its
-    // keys, the watch no longer knew them, encryption failed, and Gadgetbridge sat on
-    // Connecting until the watch was paired again.
-    // PersistBond still rewrites the file once per boot, since bondId starts zeroed.
+void NimbleController::WakeFlashForBond() {
+  /* Wakeup Spi and SpiNorFlash before accessing the file system
+   * This should be fixed in the FS driver
+   */
+  systemTask.PushMessage(Pinetime::System::Messages::DisableSleeping);
+
+  // This isn't quite correct
+  // SystemTask could receive EnableSleeping right after passing this check
+  // We need some guarantee that the SystemTask has processed the above message
+  // before we can continue
+  while (!systemTask.IsSleepDisabled()) {
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
+void NimbleController::ReleaseFlashForBond() {
+  systemTask.PushMessage(Pinetime::System::Messages::EnableSleeping);
+}
+
+void NimbleController::PersistBond(const ble_addr_t& peerAddr) {
+  BondStorage::Data data = {};
+  union ble_store_key key = {};
+
+  key.sec.peer_addr = peerAddr;
+  if (ble_store_read_our_sec(&key.sec, &data.ourSec) != 0) {
+    return;
+  }
+
+  memset(&key, 0, sizeof key);
+  key.sec.peer_addr = peerAddr;
+  if (ble_store_read_peer_sec(&key.sec, &data.peerSec) != 0) {
+    return;
+  }
+
+  memset(&key, 0, sizeof key);
+  key.cccd.peer_addr = peerAddr;
+  size_t peerCount = 0;
+  while (peerCount < BondStorage::maxCccds) {
+    key.cccd.idx = static_cast<uint8_t>(peerCount);
+    const int rc = ble_store_read_cccd(&key.cccd, &data.cccds[peerCount]);
+    if (rc == BLE_HS_ENOENT) {
+      break;
+    }
+    if (rc != 0) {
+      return;
+    }
+    peerCount++;
+  }
+  data.peerCount = static_cast<uint8_t>(peerCount);
+
+  WakeFlashForBond();
+  if (!bondStorage.Write(data)) {
+    NRF_LOG_WARNING("Failed to save the BLE bond");
+  }
+  ReleaseFlashForBond();
+}
+
+void NimbleController::RestoreBond() {
+  BondStorage::Data data = {};
+  // BondStorage validates the complete file before this function writes anything to NimBLE. A
+  // truncated or corrupt file therefore cannot leave a half-restored key set in the RAM store.
+  if (!bondStorage.Read(data)) {
+    return;
+  }
+
+  int rc = ble_store_write_our_sec(&data.ourSec);
+  if (rc == 0) {
+    rc = ble_store_write_peer_sec(&data.peerSec);
+  }
+  for (size_t i = 0; rc == 0 && i < data.peerCount; i++) {
+    rc = ble_store_write_cccd(&data.cccds[i]);
+  }
+
+  if (rc != 0) {
+    // Restore runs before advertising starts, so removing this peer cannot disrupt a live
+    // connection. Do not leave a partial bond that would fail later in a harder-to-read way.
+    ble_store_util_delete_peer(&data.peerSec.peer_addr);
+    NRF_LOG_WARNING("Failed to restore the BLE bond: %d", rc);
   }
 }

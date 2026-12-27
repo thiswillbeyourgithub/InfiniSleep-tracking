@@ -8,6 +8,7 @@
 #undef max
 #undef min
 #include "components/ble/AlertNotificationClient.h"
+#include "components/ble/BondStorage.h"
 #include "components/ble/AlertNotificationService.h"
 #include "components/ble/BatteryInformationService.h"
 #include "components/ble/CurrentTimeClient.h"
@@ -91,8 +92,14 @@ namespace Pinetime {
       void DisableRadio();
 
     private:
-      void PersistBond(struct ble_gap_conn_desc& desc);
+      void PersistBond(const ble_addr_t& peerAddr);
       void RestoreBond();
+      void ScheduleBondPersist(const struct ble_gap_conn_desc& desc);
+      void ScheduleBondDelete();
+      void QueueBondEvent();
+      void WakeFlashForBond();
+      void ReleaseFlashForBond();
+      static void OnBondPersistEvent(struct ble_npl_event* event);
 
       static constexpr const char* deviceName = "InfiniTime";
       Pinetime::System::SystemTask& systemTask;
@@ -100,6 +107,7 @@ namespace Pinetime {
       DateTime& dateTimeController;
       Pinetime::Drivers::SpiNorFlash& spiNorFlash;
       FS& fs;
+      BondStorage bondStorage;
       DfuService dfuService;
 
       DeviceInformationService deviceInformationService;
@@ -122,7 +130,15 @@ namespace Pinetime {
       uint8_t addrType;
       uint16_t connectionHandle = BLE_HS_CONN_HANDLE_NONE;
       uint8_t fastAdvCount = 0;
-      uint8_t bondId[16] = {0};
+
+      // The GAP callback runs before NimBLE writes newly paired keys to its RAM store. The event
+      // is put on the host queue so the save runs after the current HCI event, including that
+      // write and the subscription transfer, has finished.
+      struct ble_npl_event bondPersistEvent;
+      ble_addr_t bondPeerAddr = {};
+      uint16_t bondConnHandle = BLE_HS_CONN_HANDLE_NONE;
+      bool bondPersistPending = false;
+      bool bondDeletePending = false;
     };
 
     static NimbleController* nptr;
